@@ -5,132 +5,90 @@ Gemini CLI, Codex, Cursor, etc.). `CLAUDE.md` only imports this file. Keep this 
 
 ## What this project is
 
-<!-- start-new-project: replace this section with one paragraph about the project. -->
-A reusable starter template. It provides one function for AI calls (`app.ai.ask`), prompts and
-JSON schemas as files, a local MCP server, an example daily job that GitHub Actions runs, and a
-small eval runner. It costs $0 to run: the Gemini free tier, or the offline `fake` provider.
+Dump Studio is a local Mac app that replaces a VSCO + Canva workflow. **Look Lab** learns a
+VSCO edit from pairs of original + edited photos and saves it as a 33³ `.cube` LUT plus grain
+and vignette settings, then applies it to photos and videos in bulk. **Dump Builder** turns a
+big batch of photos and videos into an Instagram carousel of up to 20 collage slides (JPG for
+photo slides, looping MP4 for slides with video). It is a FastAPI backend plus a Svelte UI at
+http://127.0.0.1:8765. All processing is on-device: no network calls, no paid APIs, $0.
 
 ## How to run
 
-Python 3.11+ and `make`.
+Needs Python 3.11+, Node 20+, ffmpeg (`brew install ffmpeg`) and `make`.
 
 ```bash
-make setup    # create .venv, install, enable pre-commit test hook
-make test     # all tests, offline
-make daily    # run the daily job -> data/output/YYYY-MM-DD.json
-make eval     # score outputs against evals/examples.jsonl
-make mcp      # start the MCP server on stdio
+make setup    # once: .venv, Python + web deps, face model, pre-commit test hook
+make run      # start the app at http://127.0.0.1:8765 (builds the UI if missing)
+make test     # all tests, offline, synthetic media only
+make build    # rebuild the UI into src/dump_studio/static/
 ```
 
-Real AI calls: `cp .env.example .env`, add `GEMINI_API_KEY`, then set `provider = "gemini"` in
-`config.toml` or prefix a command with `APP_PROVIDER=gemini`. One-off call:
+UI development with hot reload: `make run` in one terminal, `cd web && npm run dev` in
+another (Vite on :5173 proxies `/api` to :8765).
 
-```bash
-APP_PROVIDER=gemini .venv/bin/python -m app.ai hello '{"name": "world"}'
-```
+Make a synthetic demo pair: `.venv/bin/python -m dump_studio.synth ~/Desktop/pairs`.
 
 ## Folder map
 
 | Path | What it holds |
 |---|---|
-| `config.toml` | Provider, model id, temperature, batch size, retry settings, data paths |
-| `src/app/ai.py` | `ask()`: the only way to call an AI model |
-| `src/app/providers/` | One small adapter per provider (`fake.py`, `gemini.py`) plus the registry |
-| `src/app/config.py` | Loads `config.toml` and `.env` |
-| `src/app/daily.py` | Example daily job (run by `.github/workflows/daily.yml`) |
-| `src/app/mcp_server.py` | Local MCP server (stdio) with read-only tools |
-| `prompts/` | Prompt templates `<name>.md` with `{placeholders}` |
-| `prompts/fake/` | Canned responses for the fake provider: `<prompt_name>.json` or `.txt` |
-| `schemas/` | JSON Schemas `<name>.json` that AI output is validated against |
-| `evals/` | `examples.jsonl` (labeled examples) and `run_eval.py` |
-| `data/` | Inputs (`data/input/`) and job outputs (`data/output/`), committed |
-| `tests/` | pytest suite; no network |
-| `.agents/skills/` | Agent Skills (`<skill>/SKILL.md`); `.claude/skills` is a symlink to it |
+| `config.toml` | Server host/port, home folder, LUT fit settings, dump limits |
+| `src/dump_studio/server.py` | FastAPI app: all `/api/*` routes, serves the built UI |
+| `src/dump_studio/jobs.py` | Background jobs (bulk apply, export) with progress |
+| `src/dump_studio/media/` | `io.py` photos (HEIC, EXIF, P3→sRGB); `video.py` ffprobe/ffmpeg, HDR→SDR |
+| `src/dump_studio/looks/` | Look Lab: `align`, `lut_fit`, `fit` (pipeline), `effects` (grain/vignette), `approx`, `cube`, `color`, `store`, `apply` |
+| `src/dump_studio/dump/` | Dump Builder (analysis, distribution, layouts, render, export) |
+| `src/dump_studio/synth.py` | Procedural test photo + known "VSCO-like" look (tests and demos) |
+| `web/` | Svelte + Vite UI source; builds to `src/dump_studio/static/` (gitignored) |
+| `tests/` | pytest suite; offline; never reads real photos |
+| `docs/how-to-use.md` | End-user guide |
+| `.agents/skills/` | Agent Skills; `.claude/skills` is a symlink to it |
 | `private/` | Gitignored. Personal files only; never referenced by committed code |
+
+User data lives **outside the repo** in `~/Pictures/Dump Studio/` (`Looks/`, `Projects/`,
+`Exports/`, `.lab/`). Tests set `DUMP_STUDIO_HOME` to a temp folder.
 
 ## Rules
 
-1. **All AI calls go through `app.ai.ask()`.** Never import an AI SDK anywhere else except in a
-   provider adapter in `src/app/providers/`.
-2. **Prompts live in `prompts/`** as `.md` files. No prompt text in Python code.
-3. **AI output must be JSON validated against a schema in `schemas/`.** Call
-   `ask(prompt, inputs, "<schema_name>")`. Plain-text output (no schema) is only for throwaway
-   demos like `hello`.
-4. **Tests must pass before every commit.** Run `make test`. The pre-commit hook enforces this
-   once `make setup` has run. Tests never touch the network; use the `fake` provider.
-5. **No scraping of LinkedIn, X or Reddit**, by any method.
-6. **Nothing posts publicly without human approval.** Code may draft posts, emails or messages
-   into `data/`; a human publishes them.
-7. **Private data never goes in the repo.** Secrets live in `.env` (gitignored) and GitHub Actions
-   secrets. Personal files go in `private/`. Never print or log API keys.
-8. Models and paths are set in `config.toml`, never hard-coded.
-9. $0 to run: free-tier models only unless the owner says otherwise.
+1. **Media never leaves the Mac.** No network calls at runtime, no cloud or paid APIs, no
+   telemetry. The server binds to 127.0.0.1 only. The only download is the MediaPipe face
+   model fetched once by `make setup`.
+2. **No photos, videos or LUT files in the repo.** `.gitignore` blocks them; tests generate
+   media in code (`dump_studio.synth`).
+3. **Never modify the user's originals.** Read them in place; write only under the home
+   folder or an export folder.
+4. **Tests must pass before every commit.** Run `make test`. The pre-commit hook enforces
+   this once `make setup` has run.
+5. **Nothing posts publicly without human approval.** The app exports files; a human posts.
+6. **Private data never goes in the repo.** Personal files go in `private/`.
+7. Paths, ports and tunables are set in `config.toml`, never hard-coded.
+8. $0 to run: free, open-source dependencies only.
+9. Work on branches (`feat/...`, `fix/...`); `main` stays releasable.
+10. No agent-specific commands or hooks: anything an agent needs is a `make` target or a
+    skill in `.agents/skills/`.
 
-## How `ask()` works
+## Key algorithms (keep in sync with code)
 
-`ask(prompt_name, inputs, schema_name=None)`:
-1. loads `prompts/<prompt_name>.md` and replaces each `{name}` with `inputs["name"]`
-   (non-strings are JSON-encoded; a missing input is an error);
-2. calls the provider named in `config.toml` (or `APP_PROVIDER`);
-3. retries with exponential backoff on rate limits (`[ai.retry]` in config);
-4. if `schema_name` is given, parses the reply as JSON, validates it against
-   `schemas/<schema_name>.json` and returns a dict; otherwise returns the text.
-
-To add a prompt: write `prompts/<name>.md`, `schemas/<name>.json`, and a canned
-`prompts/fake/<name>.json` so tests and offline runs work.
-
-### Switching providers
-
-Write `src/app/providers/<name>.py` with
-`complete(prompt, *, config, prompt_name, schema) -> str`, raise `RateLimitError` for retryable
-errors, register it in `PROVIDERS` in `src/app/providers/__init__.py`, and set
-`provider`/`model` in `config.toml`. Nothing else changes.
-
-## MCP server
-
-`src/app/mcp_server.py` uses the official MCP Python SDK v2 (`MCPServer`, formerly `FastMCP`) over stdio, so it only runs
-locally. Tool `get_status` (read-only) reports the files in `data/`.
-
-**Add a tool:** write a typed function with a clear docstring and decorate it with
-`@mcp.tool()`. Pass `annotations=ToolAnnotations(readOnlyHint=True)` when it changes nothing.
-Add a test in `tests/test_mcp_server.py`. Tools that write or post anything follow rule 6.
-
-**Connect it.** Use absolute paths; replace `/ABS/PATH` with this folder's path.
-
-- Claude Code:
-  `claude mcp add app -- /ABS/PATH/.venv/bin/python -m app.mcp_server`
-  (or add the JSON below to `.mcp.json` in the project root).
-- Gemini CLI: add to `.gemini/settings.json` (project) or `~/.gemini/settings.json`.
-- Antigravity: Agent panel → `...` → MCP Servers → Manage MCP Servers → View raw config, and add
-  the same entry to `mcp_config.json`.
-- Claude Desktop: Settings → Developer → Edit Config (`claude_desktop_config.json`).
-
-```json
-{
-  "mcpServers": {
-    "app": {
-      "command": "/ABS/PATH/.venv/bin/python",
-      "args": ["-m", "app.mcp_server"],
-      "cwd": "/ABS/PATH"
-    }
-  }
-}
-```
-
-Test it by hand: `npx @modelcontextprotocol/inspector .venv/bin/python -m app.mcp_server`.
+- **Alignment** (`looks/align.py`): same aspect → resize; otherwise SIFT on CLAHE gray +
+  RANSAC similarity, refined with ECC. The original is warped into the edit's frame.
+- **LUT fit** (`looks/lut_fit.py`): sparse least squares over the 33³ grid: trilinear data
+  term + second-difference smoothness + weak pull toward a global affine color fit, solved
+  with preconditioned CG. Multiple pairs = more samples.
+- **Pipeline** (`looks/fit.py`): alternate LUT fit and vignette estimate (3 rounds), grain from
+  a full-res crop (robust std + autocorrelation width), score = mean CIEDE2000 on 15%
+  held-out pixels after a σ 2.5 blur (color only, grain excluded).
+- **Video looks** (`media/video.py`): HDR→SDR is folded into the LUT (65³) so ffmpeg `lut3d`
+  does everything; vignette via a 16-bit mask + `blend`, grain via a looped grain clip +
+  `grainmerge`. Audio copied, metadata kept.
 
 ## Skills
 
-Skills live in `.agents/skills/<name>/SKILL.md` (open Agent Skills format: YAML frontmatter with
-`name` and `description`, then instructions). `.claude/skills` is a symlink to `../.agents/skills`
-so Claude Code and Antigravity read the same files. On Windows, enable symlinks in git
-(`git config core.symlinks true`) or copy the folder.
+Skills live in `.agents/skills/<name>/SKILL.md` (Agent Skills format: YAML frontmatter with
+`name` and `description`, then instructions). `.claude/skills` is a symlink to
+`../.agents/skills`. On Windows, enable symlinks (`git config core.symlinks true`).
 
-- `start-new-project`: copy this template into a new project, rename the package, fill in this file.
+- `dump-studio-dev`: how to develop, test and debug Dump Studio.
 
 ## GitHub Actions
 
-- `test.yml`: `make setup && make test` on every push and pull request.
-- `daily.yml`: daily at 13:00 UTC and on manual trigger. Runs `make daily` with the
-  `GEMINI_API_KEY` secret (falls back to the fake provider if the secret is missing), then
-  commits new files in `data/`.
+- `test.yml`: on every push and PR: install ffmpeg, `make setup`, `make test`, `make build`.

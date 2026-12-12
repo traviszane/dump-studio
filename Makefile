@@ -1,28 +1,30 @@
 PYTHON ?= python3
 VENV   := .venv
 PY     := $(VENV)/bin/python
+MODEL_URL := https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite
+MODEL  := src/dump_studio/assets/models/blaze_face_short_range.tflite
 
-.PHONY: setup test daily mcp eval clean
+.PHONY: setup run test build clean
 
-setup: ## Create .venv, install the project and dev tools, enable the pre-commit test hook
+setup: ## One-time: venv, Python deps, web deps, face model, pre-commit test hook
 	@$(PYTHON) -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else "Python 3.11+ required")'
+	@command -v ffmpeg >/dev/null || { echo "ffmpeg missing: brew install ffmpeg"; exit 1; }
 	$(PYTHON) -m venv $(VENV)
 	$(PY) -m pip install --quiet --upgrade pip
 	$(PY) -m pip install --quiet -e ".[dev]"
+	@mkdir -p $(dir $(MODEL)); [ -f $(MODEL) ] || curl -fsSL -o $(MODEL) $(MODEL_URL)
+	@if command -v npm >/dev/null; then cd web && npm install --silent; fi
 	@if [ -d .git ]; then git config core.hooksPath .githooks && echo "Pre-commit hook enabled (runs make test)."; fi
-	@[ -f .env ] || echo "Tip: cp .env.example .env and add GEMINI_API_KEY for real AI calls."
 
-test: ## Run all tests (offline)
+run: ## Start Dump Studio at http://127.0.0.1:8765 (builds the UI first if needed)
+	@[ -f src/dump_studio/static/index.html ] || $(MAKE) build
+	$(PY) -m dump_studio.server
+
+test: ## All tests, offline
 	$(PY) -m pytest
 
-daily: ## Run the daily job (provider from config.toml or APP_PROVIDER)
-	$(PY) -m app.daily
-
-mcp: ## Start the MCP server on stdio
-	$(PY) -m app.mcp_server
-
-eval: ## Score outputs against evals/examples.jsonl
-	$(PY) evals/run_eval.py
+build: ## Build the web UI into src/dump_studio/static/
+	cd web && npm run build
 
 clean:
-	rm -rf $(VENV) .pytest_cache src/*.egg-info
+	rm -rf $(VENV) .pytest_cache src/*.egg-info src/dump_studio/static web/node_modules
