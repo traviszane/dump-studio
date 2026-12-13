@@ -12,6 +12,28 @@ big batch of photos and videos into an Instagram carousel of up to 20 collage sl
 photo slides, looping MP4 for slides with video). It is a FastAPI backend plus a Svelte UI at
 http://127.0.0.1:8765. All processing is on-device: no network calls, no paid APIs, $0.
 
+## Where things live (read this first in any tool)
+
+Work on this project happens in several tools (Claude Code on the Mac, Claude Duet in the
+cloud, Antigravity). GitHub `main` is the one shared copy of the code: pull before you start,
+push at every stopping point.
+
+- **Browser version** (`browser/`): Look Lab, private looks and the photo carousel maker, all in
+  the browser. Live at https://dump.traviszane.com. That site is served by the
+  `traviszane/traviszane.com` repo: `src/dump/app.html` there is a copy of
+  `python browser/build.py` (built WITHOUT `--preset`), so after changing `browser/`, rebuild,
+  copy it over, then `vite build && wrangler deploy` from that repo. See "Dump Studio" in its
+  AGENTS.md.
+- **The owner's VSCO look** was fitted from his 4 before/after pairs on 2026-12-13 (match
+  ΔE 0.74; grain 0.0044/0.3, vignette 0.03/0.16). It is private: never commit it here (this
+  repo is public). It lives in his account on dump.traviszane.com (password sign-in, R2
+  `dump/looks/`), in his private Claude preview of the app, and as `vsco-dump.cube` +
+  `your-vsco-look.json` in his Claude Duet project files. Don't ask him for the example photos
+  again; the look is done.
+- **Mac app** (FastAPI + Svelte, below): Look Lab with the strength slider. Dump Builder in the
+  Mac app is still a placeholder; the carousel maker is being built in the browser version
+  first (photos done, video in progress on `feat/` branches).
+
 ## How to run
 
 Needs Python 3.11+, Node 20+, ffmpeg (`brew install ffmpeg`) and `make`.
