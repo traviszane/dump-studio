@@ -13,8 +13,11 @@
   $effect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem("theme", theme); });
   $effect(() => { location.hash = tab; });
 
+  let maxStrength = $state(1.5);
+
   async function refresh() { looks = await api.get("/api/looks"); }
   refresh();
+  api.get("/api/health").then((h) => { if (h.max_strength) maxStrength = h.max_strength; }).catch(() => {});
 </script>
 
 <div class="app">
@@ -43,9 +46,9 @@
   </header>
   <main>
     {#if tab === "lab"}
-      <LookLab onsaved={refresh} />
+      <LookLab onsaved={refresh} {maxStrength} />
     {:else if tab === "looks"}
-      <Looks {looks} {refresh} bind:selectedId={selectedLook} gotoLab={() => (tab = "lab")} />
+      <Looks {looks} {refresh} {maxStrength} bind:selectedId={selectedLook} gotoLab={() => (tab = "lab")} />
     {:else}
       <DumpBuilder gotoLooks={() => (tab = "looks")} />
     {/if}

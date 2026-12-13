@@ -19,10 +19,16 @@ def identity(n: int = 33) -> np.ndarray:
 
 def blend(lut: np.ndarray, strength: float) -> np.ndarray:
     """Exact strength blend: trilinear interpolation is linear in the node values, so
-    mixing with the identity LUT equals mixing the output images."""
-    if strength >= 1.0:
+    mixing with the identity LUT equals mixing the output images.
+
+    Strength below 1 tones the look down; above 1 pushes each color further in the
+    direction the look moves it (clipped to [0, 1]). Negative values count as 0.
+    """
+    strength = max(float(strength), 0.0)
+    if strength == 1.0:
         return lut
-    return identity(lut.shape[0]) * (1 - strength) + lut * strength
+    out = identity(lut.shape[0]) * (1 - strength) + lut * strength
+    return np.clip(out, 0.0, 1.0).astype(np.float32) if strength > 1.0 else out
 
 
 def apply(img: np.ndarray, lut: np.ndarray, chunk: int = 1 << 20) -> np.ndarray:

@@ -13,6 +13,7 @@ lut_size = 33
 fit_samples = 400000      # matched pixel pairs sampled for LUT fitting
 smoothness = 0.1          # Laplacian smoothness weight
 prior = 0.002             # weak pull toward a global affine color fit (for unseen colors)
+max_strength = 1.5        # strength slider range: 0 (off) to 150% (pushed past your edit)
 
 [dump]
 max_slides = 20
