@@ -44,13 +44,12 @@ of your devices, and nobody else can see them. Looks you save or import while si
 go to your account; **Move to my account** moves a look from this device. **Import** takes a
 `.cube` file or a Dump Studio look file (`.json`, which also keeps grain and vignette).
 Never build the public page with `--preset`: that would put your look in it.
-Not in the browser version yet: video in the carousel maker, and cropped or rotated
-edits (export edits uncropped).
+Not in the browser version yet: cropped or rotated edits (export edits uncropped).
 
 ## Dump Builder (carousel maker)
 
-In the browser version, open the **Carousel** tab and drop in a batch of photos (up to
-180; above that it leaves out near-duplicates and the weakest shots). It builds an
+In the browser version, open the **Carousel** tab and drop in a batch of photos and videos (up
+to 180; above that it leaves out near-duplicates and the weakest shots). It builds an
 Instagram carousel of up to 20 slides:
 
 - **Moments:** photos taken close together (by the camera's date) stay on the same
@@ -70,7 +69,18 @@ Instagram carousel of up to 20 slides:
   **Lock slide** keeps a slide as it is; **Shuffle** rebuilds the others. Undo and redo
   work for everything (Cmd-Z).
 - **Look:** pick one of your looks and its strength to grade every slide.
-- **Export:** 1080 px wide JPGs at quality 95, named 01.jpg to 20.jpg in posting order.
-  On a phone, **Share** sends them to Photos.
+- **Videos:** each video is scored second by second (faces, motion, sharpness) and the
+  best stretch is used. Its crop follows the subject and moves smoothly. Videos are
+  spread across slides, at most an even share on each. **Play** shows a video slide
+  moving (without the look, so it stays smooth). **Video clips up to** sets the longest
+  clip, 2 to 60 seconds; every clip on a slide is trimmed to the shortest one there.
+- **Export:** photo slides are 1080 px wide JPGs at quality 95. Slides with video are
+  looping MP4s (H.264, 30 fps, no sound, 60 s at most) with the look applied. Files are
+  named 01 to 20 in posting order. On a phone, **Share** sends them to Photos.
+  Video slides are made in real time, so keep the tab open while it works.
 
-Size is 4:5 (1080 x 1350) or 3:4 (1080 x 1440). Video comes in a later step.
+Size is 4:5 (1080 x 1350) or 3:4 (1080 x 1440).
+
+Videos need Chrome, Edge or Safari 16.4 or later. iPhone videos in HEVC play in Safari,
+and in Chrome on a Mac; if a video can't be read, the carousel says so and leaves it
+out. Where the browser can't make MP4s, video slides download as a still JPG instead.

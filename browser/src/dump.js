@@ -1,6 +1,7 @@
 // Dump Builder core: photo analysis, moments, ordering, splitting into slides, hero pick, layouts and
 // smart crop. Pure functions with no DOM, so the same file runs in the browser and in Node (tests).
-// Photos only for now; `video` flags are already respected by the slide split.
+// Videos are planned like photos (from a poster frame), plus a best clip and a crop path that
+// follows the subject.
 
 const DUMP = {
   maxSlides: 20,
@@ -11,6 +12,11 @@ const DUMP = {
   wMoment: 1.5,         // cost of cutting through a moment
   wVideo: 3,            // cost per video above the fair share on a slide (a swap pass fixes the rest)
   dupHamming: 10,       // dHash bits apart that still count as the same shot
+  maxVideoSeconds: 60,  // longest clip on a slide
+  clipSeconds: 10,      // default clip length
+  videoSamples: 24,     // frames looked at per video
+  fps: 30,              // exported video slides
+  panSpeed: 0.12,       // most the crop may move per second, as a share of the frame
 };
 
 // ---------- small helpers ----------
@@ -627,10 +633,142 @@ function slideBackground(analyses, mode = "auto", dark = false) {
   return hex(labToRgb(dark ? 13 : 94, best.lab[1] * k, best.lab[2] * k));
 }
 
+
+// ---------- video ----------
+/** Where the subject sits in one frame (0..1): faces first, else the strongest saliency. */
+function subjectCenter(a) {
+  if (a.faces && a.faces.length) {
+    let sx = 0, sy = 0, sw = 0;
+    for (const f of a.faces) { const w = Math.max(1e-4, f.w * f.h); sx += (f.x + f.w / 2) * w; sy += (f.y + f.h * 0.6) * w; sw += w; }
+    return { x: sx / sw, y: sy / sw };
+  }
+  const S = a.sal;
+  let mx = 0;
+  for (const v of S.d) mx = Math.max(mx, v);
+  const thr = 0.55 * mx;
+  let sx = 0, sy = 0, sw = 0;
+  for (let y = 0; y < S.h; y++) for (let x = 0; x < S.w; x++) {
+    const v = S.d[y * S.w + x];
+    if (v >= thr) { const w = v - thr + 1e-3; sx += ((x + 0.5) / S.w) * w; sy += ((y + 0.5) / S.h) * w; sw += w; }
+  }
+  return sw ? { x: sx / sw, y: sy / sw } : { x: 0.5, y: 0.5 };
+}
+
+/** A tiny gray copy of a frame, for telling how much changed between two frames. */
+function tinyGray(px, w, h, n = 24) {
+  const b = boxDown(px, w, h, n), d = new Float32Array(b.w * b.h);
+  for (let i = 0; i < d.length; i++) d[i] = 0.299 * b.d[i * 3] + 0.587 * b.d[i * 3 + 1] + 0.114 * b.d[i * 3 + 2];
+  return { w: b.w, h: b.h, d };
+}
+
+/** How much two tiny frames differ, 0 (same) to 1. */
+function frameChange(p, q) {
+  if (!p || !q || p.d.length !== q.d.length) return 0;
+  let s = 0;
+  for (let i = 0; i < p.d.length; i++) s += Math.abs(p.d[i] - q.d[i]);
+  return s / p.d.length / 255;
+}
+
+/**
+ * Score sampled frames of one video, 0..1: faces, sharpness (within this video), moderate
+ * motion (not frozen, not a whip pan) and exposure. samples: [{t, a, change}].
+ */
+function scoreVideoSamples(samples) {
+  const sh = samples.map((s) => s.a.sharpness), lo = Math.min(...sh), hi = Math.max(...sh);
+  return samples.map((s) => {
+    const a = s.a, area = (a.faces || []).reduce((t, f) => t + f.w * f.h, 0);
+    const face = (a.faces || []).length ? clampN(0.6 + area * 4, 0, 1) : 0;
+    const sharp = hi - lo > 1e-6 ? (a.sharpness - lo) / (hi - lo) : 0.5;
+    const g = Math.log(((s.change || 0) + 0.004) / 0.05), motion = Math.exp((-g * g) / 1.2);
+    return 0.35 * face + 0.25 * sharp + 0.25 * motion + 0.15 * (a.exposure || 0) + 0.1 * (a.subject || 0);
+  });
+}
+
+/**
+ * The best stretch of a video: the `len` seconds whose sampled frames score highest.
+ * Returns {start, len}; a video shorter than len is used whole.
+ */
+function bestStretch(samples, scores, duration, len) {
+  len = Math.max(0.1, Math.min(len, duration));
+  if (duration - len < 0.05 || !samples.length) return { start: 0, len };
+  const span = duration / samples.length;
+  const at = (s) => {
+    let num = 0, den = 0;
+    samples.forEach((p, i) => {
+      const ov = Math.min(p.t + span / 2, s + len) - Math.max(p.t - span / 2, s);
+      if (ov > 0) { num += ov * scores[i]; den += ov; }
+    });
+    return den ? num / den : 0;
+  };
+  const room = duration - len, steps = Math.max(1, Math.min(240, Math.ceil(room / 0.25)));
+  let best = 0, bs = -Infinity;
+  for (let k = 0; k <= steps; k++) {
+    const s = (room * k) / steps, v = at(s);
+    if (v > bs + 1e-9) { bs = v; best = s; }
+  }
+  return { start: Math.round(best * 1000) / 1000, len };
+}
+
+/**
+ * The crop center over a clip: follows the subject, smoothed, and never faster than
+ * `speed` of the frame per second so it moves gently. Returns [{t, x, y}] with t from 0.
+ */
+function subjectPath(samples, start, len, speed = DUMP.panSpeed) {
+  const pts = samples.map((s) => ({ t: s.t, ...subjectCenter(s.a) })).sort((p, q) => p.t - q.t);
+  const raw = (t) => {
+    if (!pts.length) return { x: 0.5, y: 0.5 };
+    if (t <= pts[0].t) return { x: pts[0].x, y: pts[0].y };
+    for (let i = 1; i < pts.length; i++) if (t <= pts[i].t) {
+      const p = pts[i - 1], q = pts[i], u = (t - p.t) / (q.t - p.t || 1);
+      return { x: p.x + (q.x - p.x) * u, y: p.y + (q.y - p.y) * u };
+    }
+    const z = pts[pts.length - 1]; return { x: z.x, y: z.y };
+  };
+  const dt = 0.25, n = Math.max(1, Math.ceil(len / dt));
+  let path = [];
+  for (let k = 0; k <= n; k++) { const t = Math.min(len, k * dt); path.push({ t, ...raw(start + t) }); }
+  // smooth both ways, then cap the speed
+  const al = 0.35;
+  for (let k = 1; k < path.length; k++) { path[k].x = path[k - 1].x + al * (path[k].x - path[k - 1].x); path[k].y = path[k - 1].y + al * (path[k].y - path[k - 1].y); }
+  for (let k = path.length - 2; k >= 0; k--) { path[k].x = path[k + 1].x + al * (path[k].x - path[k + 1].x); path[k].y = path[k + 1].y + al * (path[k].y - path[k + 1].y); }
+  for (let k = 1; k < path.length; k++) {
+    const m = speed * (path[k].t - path[k - 1].t);
+    path[k].x = clampN(path[k].x, path[k - 1].x - m, path[k - 1].x + m);
+    path[k].y = clampN(path[k].y, path[k - 1].y - m, path[k - 1].y + m);
+  }
+  path = path.map((p) => ({ t: p.t, x: Math.round(p.x * 1e4) / 1e4, y: Math.round(p.y * 1e4) / 1e4 }));
+  return path;
+}
+
+/** The crop center at time t (seconds from the clip's start). */
+function pathAt(path, t) {
+  if (!path || !path.length) return { x: 0.5, y: 0.5 };
+  if (t <= path[0].t) return { x: path[0].x, y: path[0].y };
+  for (let i = 1; i < path.length; i++) if (t <= path[i].t) {
+    const p = path[i - 1], q = path[i], u = (t - p.t) / (q.t - p.t || 1);
+    return { x: p.x + (q.x - p.x) * u, y: p.y + (q.y - p.y) * u };
+  }
+  const z = path[path.length - 1]; return { x: z.x, y: z.y };
+}
+
+/** Sample times for a video: about one a second, at most DUMP.videoSamples. */
+function sampleTimes(duration, most = DUMP.videoSamples) {
+  const n = clampN(Math.round(duration), 2, most), out = [];
+  for (let k = 0; k < n; k++) out.push(Math.round(((k + 0.5) * duration * 1000) / n) / 1000);
+  return out;
+}
+
+/** How long a slide's video plays: every clip on it trimmed to the shortest, at most 60 seconds. */
+function slideClipLength(clips) {
+  if (!clips.length) return 0;
+  return Math.min(DUMP.maxVideoSeconds, ...clips.map((c) => c.len));
+}
+
 const DumpBuilder = {
   DUMP, STYLES, STYLE_NAMES, drng, rgbToLab, labToRgb, labDist, hex, exifDate, analyze, hamming, scoreItems,
   findMoments, orderItems, splitSizes, planSlides, defaultSlideCount, trimToFit, smartCrop, cropCenter,
-  layoutSlide, slideBackground,
+  layoutSlide, slideBackground, subjectCenter, tinyGray, frameChange, scoreVideoSamples, bestStretch,
+  subjectPath, pathAt, sampleTimes, slideClipLength,
 };
 if (typeof module !== "undefined") module.exports = DumpBuilder;
 else self.DumpBuilder = DumpBuilder;
