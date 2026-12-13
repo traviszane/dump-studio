@@ -1,5 +1,6 @@
 :root{color-scheme:dark;--bg:#121211;--panel:#1c1c1a;--line:#2e2d2a;--ink:#f3f0ea;--mut:#a29e95;--acc:#ff6a3d;--acc-ink:#1a0e08;--ok:#7fd49a}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important} /* the hidden attribute always wins over a class's display */
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,-apple-system,sans-serif;overflow-x:clip;display:flex;flex-direction:column}
 button,input{font:inherit;color:inherit}
