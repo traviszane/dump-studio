@@ -1,26 +1,22 @@
-# Project configuration. Code reads this; never hard-code models or paths.
-# Paths are relative to this file's folder.
+# Dump Studio configuration. Code reads this; never hard-code paths or ports.
+# "~" is expanded. Env var DUMP_STUDIO_HOME overrides [paths].home (tests use this).
 
-[ai]
-# "fake" returns canned responses (offline, free, used by tests).
-# "gemini" calls the Gemini API with GEMINI_API_KEY from .env or the environment.
-# The APP_PROVIDER environment variable overrides this value.
-provider = "fake"
-# Gemini free tier. Checked 2026-11-28 at https://ai.google.dev/gemini-api/docs/models
-model = "gemini-3.5-flash-lite"
-temperature = 0.2
-batch_size = 10
-
-[ai.retry]
-max_retries = 5        # extra attempts after the first, on rate limits only
-base_delay = 2.0       # seconds; doubles each retry
-max_delay = 60.0
+[server]
+host = "127.0.0.1"   # localhost only: media never leaves this Mac
+port = 8765
 
 [paths]
-prompts = "prompts"
-schemas = "schemas"
-fake_responses = "prompts/fake"
-data = "data"
-input = "data/input/items.jsonl"
-output = "data/output"
-evals = "evals/examples.jsonl"
+home = "~/Pictures/Dump Studio"   # Looks/, Projects/, Exports/ live under here
+
+[look]
+lut_size = 33
+fit_samples = 400000      # matched pixel pairs sampled for LUT fitting
+smoothness = 0.1          # Laplacian smoothness weight
+prior = 0.002             # weak pull toward a global affine color fit (for unseen colors)
+max_strength = 1.5        # strength slider range: 0 (off) to 150% (pushed past your edit)
+
+[dump]
+max_slides = 20
+max_items_per_slide = 9
+proxy_long_edge = 640
+max_video_seconds = 60

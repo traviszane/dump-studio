@@ -3,24 +3,35 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "app"
+name = "dump-studio"
 version = "0.1.0"
-description = "Starter template: Gemini via one ask() function, an MCP server, a daily job, evals."
+description = "Learn VSCO looks as LUTs and build Instagram carousel dumps, all on your Mac."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
-    "google-genai",
-    "mcp>=2",
-    # Already installed by `mcp`; listed because app.ai imports it directly.
-    "jsonschema",
+    "fastapi",
+    "uvicorn[standard]",
+    "python-multipart",
+    "numpy",
+    "scipy",
+    "opencv-python-headless",
+    "mediapipe",
+    "pillow",
+    "pillow-heif",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "httpx"]
+
+[project.scripts]
+dump-studio = "dump_studio.server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+dump_studio = ["static/**/*", "assets/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,9 +1,33 @@
 # Secrets and personal files: never commit
 .env
 .env.*
-!.env.example
 private/*
 !private/README.md
+
+# Media: photos, videos, LUT outputs never go in the repo
+*.jpg
+*.jpeg
+*.png
+*.heic
+*.heif
+*.webp
+*.tif
+*.tiff
+*.dng
+*.raw
+*.gif
+*.mov
+*.mp4
+*.m4v
+*.avi
+*.mkv
+*.cube
+# Allow the UI's own icon assets
+!web/public/*.png
+
+# Downloaded model + built UI
+src/dump_studio/assets/models/
+src/dump_studio/static/
 
 # Python
 .venv/
@@ -13,6 +37,10 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
+
+# Node
+web/node_modules/
+web/dist/
 
 # OS / editors
 .DS_Store

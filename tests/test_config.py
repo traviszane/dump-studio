@@ -1,40 +1,15 @@
-import os
-
-from app.config import load_config
-
-from conftest import REPO
+from dump_studio import config, paths
 
 
-def test_loads_repo_config():
-    config = load_config(REPO / "config.toml")
-    assert config.model.startswith("gemini-")
-    assert config.ai["provider"] == "fake"
-    assert 0 <= config.temperature <= 2
-    assert config.batch_size > 0
-    assert config.path("prompts") == REPO / "prompts"
+def test_home_is_overridable_and_outside_repo(tmp_path):
+    assert config.home() == tmp_path / "home"
+    assert paths.looks_dir().is_dir()
+    assert config.ROOT not in paths.looks_dir().parents
 
 
-def test_app_config_env_and_relative_paths(project):
-    config = load_config()
-    assert config.root == project
-    assert config.path("output") == project / "data" / "output"
-    assert config.batch_size == 2
+def test_server_binds_localhost_only():
+    assert config.load()["server"]["host"] == "127.0.0.1"
 
 
-def test_app_provider_env_overrides(project, monkeypatch):
-    monkeypatch.setenv("APP_PROVIDER", "gemini")
-    assert load_config().provider == "gemini"
-
-
-def test_retry_defaults(project):
-    assert load_config().retry["max_retries"] == 5
-
-
-def test_dotenv_loaded_without_overriding_real_env(project, monkeypatch):
-    (project / ".env").write_text("# comment\nTEMPLATE_TEST_A=from_file\nTEMPLATE_TEST_B='quoted'\n")
-    monkeypatch.setenv("TEMPLATE_TEST_A", "from_env")
-    monkeypatch.delenv("TEMPLATE_TEST_B", raising=False)
-    load_config()
-    assert os.environ["TEMPLATE_TEST_A"] == "from_env"
-    assert os.environ["TEMPLATE_TEST_B"] == "quoted"
-    monkeypatch.delenv("TEMPLATE_TEST_B")
+def test_slugify():
+    assert paths.slugify("Golden Hour / A6!") == "golden-hour-a6"
