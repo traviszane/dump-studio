@@ -37,6 +37,13 @@ the same math as the Mac app (a test checks they fit the same LUT), and everythi
 in the browser: photos are never uploaded. Looks are kept in that browser.
 
 `make browser` builds `browser/dist/index.html`. Put that one file on any web host.
+
+It's live at dump.traviszane.com. There, **Your private looks** (under the looks list)
+signs you in with a password so your own looks are kept in your account and open on any
+of your devices, and nobody else can see them. Looks you save or import while signed in
+go to your account; **Move to my account** moves a look from this device. **Import** takes a
+`.cube` file or a Dump Studio look file (`.json`, which also keeps grain and vignette).
+Never build the public page with `--preset`: that would put your look in it.
 Not in the browser version yet: video, cropped or rotated edits (export edits uncropped),
 and the Dump Builder.
 

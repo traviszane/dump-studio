@@ -104,3 +104,11 @@ button:focus-visible,.link:focus-visible,label.add:focus-within,input:focus-visi
   .pair .ops{flex-direction:row;justify-content:flex-start}
 }
 @media(prefers-reduced-motion:reduce){#progBar{transition:none}}
+
+.account{margin-top:16px;padding:14px;border:1px solid var(--line);border-radius:10px;display:grid;gap:8px}
+.account .acc-head{margin:0;font-weight:600}
+.account .sub{margin:0}
+.acc-form{display:flex;gap:8px}
+.acc-form input{flex:1;min-width:0;background:#0b0b0a;border:1px solid var(--line);border-radius:6px;padding:8px;font-size:16px;color:inherit}
+.account .sub{font-size:13px;color:var(--mut)}
+.acc-form button{padding:8px 14px;white-space:nowrap}
