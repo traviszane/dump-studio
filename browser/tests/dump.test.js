@@ -174,6 +174,53 @@ test("default slide count", () => {
   assert.strictEqual(D.defaultSlideCount(1), 1);
 });
 
+
+// ---------- video ----------
+const flatA = (over = {}) => ({ w: 1920, h: 1080, sharpness: 3, exposure: 0.8, subject: 0.3, faces: [], sal: { w: 8, h: 8, d: Array(64).fill(0.1) }, ...over });
+function salAt(x, y) { const d = Array(64).fill(0.05); d[y * 8 + x] = 1; return { w: 8, h: 8, d }; }
+
+test("best stretch picks the clip's strongest part; a short video is used whole", () => {
+  const samples = D.sampleTimes(20).map((t) => ({ t }));
+  const scores = samples.map((s) => (s.t > 12 && s.t < 18 ? 1 : 0.1));
+  const b = D.bestStretch(samples, scores, 20, 5);
+  assert.ok(b.start >= 12 && b.start + b.len <= 18.6, JSON.stringify(b));
+  assert.deepStrictEqual(D.bestStretch(samples.slice(0, 4), [1, 1, 1, 1], 3.2, 10), { start: 0, len: 3.2 });
+});
+
+test("frame scores favour faces, sharpness and moderate motion", () => {
+  const base = { t: 0, a: flatA(), change: 0.05 };
+  const s = D.scoreVideoSamples([
+    base,
+    { t: 1, a: flatA({ faces: [{ x: 0.4, y: 0.3, w: 0.2, h: 0.25 }] }), change: 0.05 },
+    { t: 2, a: flatA(), change: 0 },
+    { t: 3, a: flatA(), change: 0.6 },
+    { t: 4, a: flatA({ sharpness: 1 }), change: 0.05 },
+  ]);
+  assert.ok(s[1] > s[0] && s[0] > s[2] && s[0] > s[3] && s[0] > s[4], s.join(","));
+});
+
+test("the crop follows the subject smoothly and never faster than the limit", () => {
+  const samples = [0, 1, 2, 3, 4, 5, 6, 7].map((t) => ({ t, a: flatA({ sal: salAt(t < 4 ? 1 : 6, 4) }) }));
+  const path = D.subjectPath(samples, 0, 8, 0.12);
+  for (let k = 1; k < path.length; k++) {
+    const dt = path[k].t - path[k - 1].t;
+    assert.ok(Math.abs(path[k].x - path[k - 1].x) <= 0.12 * dt + 1e-3, `step ${k}`);
+  }
+  assert.ok(path[0].x < 0.3 && path[path.length - 1].x > 0.55, `${path[0].x} -> ${path[path.length - 1].x}`);
+  const mid = D.pathAt(path, 4.1);
+  assert.ok(mid.x > path[0].x && mid.x < path[path.length - 1].x);
+  const face = D.subjectCenter(flatA({ faces: [{ x: 0.7, y: 0.1, w: 0.2, h: 0.2 }] }));
+  assert.ok(Math.abs(face.x - 0.8) < 1e-6 && Math.abs(face.y - 0.22) < 1e-6);
+});
+
+test("a slide's clips share the shortest length, at most 60 seconds", () => {
+  assert.strictEqual(D.slideClipLength([{ len: 8 }, { len: 5.5 }]), 5.5);
+  assert.strictEqual(D.slideClipLength([{ len: 90 }]), 60);
+  assert.strictEqual(D.slideClipLength([]), 0);
+  const g1 = D.tinyGray(new Uint8ClampedArray(32 * 32 * 4).fill(0), 32, 32), g2 = D.tinyGray(new Uint8ClampedArray(32 * 32 * 4).fill(255), 32, 32);
+  assert.ok(Math.abs(D.frameChange(g1, g2) - 1) < 1e-6 && D.frameChange(g1, g1) === 0);
+});
+
 const failed = results.filter((r) => !r.ok);
 process.stdout.write(JSON.stringify({ passed: results.length - failed.length, failed }, null, 1) + "\n");
 process.exitCode = failed.length ? 1 : 0;
