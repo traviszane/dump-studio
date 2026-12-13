@@ -16,6 +16,8 @@
   <nav class="tabs" role="tablist">
     <button role="tab" data-view="edit" aria-selected="true">Edit photos</button>
     <button role="tab" data-view="learn" aria-selected="false">Learn a look</button>
+    <button role="tab" data-view="library" aria-selected="false" hidden>Library</button>
+    <button role="tab" data-view="about" aria-selected="false">About</button>
   </nav>
 </header>
 
@@ -26,7 +28,6 @@
         <label class="link">Import .cube<input id="importCube" type="file" accept=".cube,.json,text/plain,application/json" hidden></label>
       </div>
       <ul id="lookList" class="look-list"></ul>
-      <div id="account" class="account" hidden></div>
     </aside>
 
     <div class="stage">
@@ -106,6 +107,32 @@
           <button id="saveLook" class="primary">Save look</button>
         </div>
       </div>
+    </div>
+  </section>
+  <section id="library" class="view" hidden>
+    <div class="page-wrap">
+      <div class="learn-intro">
+        <h1>Library</h1>
+        <p>Looks other people made and shared. Add one and it saves on your device, next to your own. Travis checks every look before it shows up here.</p>
+      </div>
+      <ul id="libList" class="lib-list"></ul>
+      <p id="libMsg" class="msg" aria-live="polite"></p>
+    </div>
+  </section>
+
+  <section id="about" class="view" hidden>
+    <div class="page-wrap about">
+      <h1>About</h1>
+      <p>Every so often I sit on my floor with four hundred photos from a trip and try to turn them into a little zine for Instagram. A photo dump, but make it a magazine (it is still a photo dump). I built Dump Studio for exactly that night, so I could stop editing the same sunset in VSCO forty times.</p>
+      <p>The look it opens with is mine. I spent way too long curating my &ldquo;style&rdquo; so the colors pop&mdash;tomato reds, swimming-pool blues, skin that looks like it just got back from somewhere warm. Use it, push the slider past 100%, make it weird.</p>
+      <p>Or teach it your own. Drop in a few photos from before and after you edit them, and it learns the look. Your looks save on your device, and you can export them as .cube files. If you want, share one to the library: I&rsquo;ll look at it, probably gasp, and approve it. Your photos never leave your phone or laptop. Not even to me.</p>
+    </div>
+  </section>
+
+  <section id="admin" class="view" hidden>
+    <div class="page-wrap">
+      <h1>Library admin</h1>
+      <div id="adminBody" class="admin"></div>
     </div>
   </section>
 </main>

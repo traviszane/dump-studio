@@ -85,24 +85,13 @@ let storageOk = true;
 const memLooks = new Map();
 async function storeLocal(look) {
   const rec = { ...look, lut: look.lut.buffer.slice(0) };
-  delete rec.cloud;
   if (storageOk) { try { await DB.put(rec); return; } catch { storageOk = false; } }
   memLooks.set(look.id, look);
 }
 async function removeLocal(id) { if (storageOk) { try { await DB.del(id); } catch { /* ignore */ } } memLooks.delete(id); }
-// A look lives either on this device or, when you're signed in on the Dump Studio site, in your account.
-async function storeLook(look) {
-  if (!look.cloud) { await storeLocal(look); return true; }
-  const r = await api("PUT", "looks/" + look.id, lookToJSON(look));
-  if (!r.ok) editMsg(r.status === 401 ? "You were signed out, so that change wasn't saved. Sign in and try again." : "Couldn't save that to your account. Check your connection and try again.", true);
-  return r.ok;
-}
-async function removeLook(look) {
-  if (!look.cloud) { await removeLocal(look.id); return true; }
-  const r = await api("DELETE", "looks/" + look.id);
-  if (!r.ok) editMsg("Couldn't delete that from your account. Check your connection and try again.", true);
-  return r.ok;
-}
+// Looks live on this device (IndexedDB). Export .cube to keep a copy anywhere else.
+async function storeLook(look) { await storeLocal(look); return true; }
+async function removeLook(look) { await removeLocal(look.id); return true; }
 async function loadLooks() {
   try { return (await DB.all()).map((r) => ({ ...r, lut: new Float32Array(r.lut) })); }
   catch { storageOk = false; return [...memLooks.values()]; }
@@ -120,9 +109,7 @@ function presetLook() {
   try { saved = JSON.parse(localStorage.getItem("dump-studio:preset") || "{}"); } catch { /* none */ }
   return { id: "preset", builtIn: true, name: saved.name || P.name, lut, vignette: P.vignette, grain: P.grain, strength: saved.strength ?? 1, deltaE: P.deltaE, pairs: P.pairs, created: 0 };
 }
-// ---------- your account (only on the Dump Studio site) ----------
-// The site keeps your looks behind a password so only you can open them. Photos never go there.
-const ACC = { on: false, signedIn: false, busy: false };
+// ---------- look files ----------
 const LOOK_ID = /^[A-Za-z0-9_-]{1,40}$/;
 const LUT_BYTES = 33 * 33 * 33 * 3 * 2;
 function bytesToB64(buf) {
@@ -151,93 +138,171 @@ function lookFromJSON(j) {
     deltaE: num(j.deltaE, 0, 100), created: num(j.created, 0, 1e15) || Date.now(),
   };
 }
+
+// ---------- the Dump Studio site (library + owner admin) ----------
+// Only the site answers these. A saved copy of the page works without them, minus the library.
+// Photos never go there: only looks (color tables) are sent, and only when you share one.
+const SITE = { on: false };
 async function api(method, path, body) {
   try {
-    const r = await fetch("/me/" + path, { method, credentials: "same-origin", cache: "no-store", headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    const r = await fetch(path, { method, credentials: "same-origin", cache: "no-store", headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
     let data = null;
     try { data = await r.json(); } catch { /* not JSON */ }
-    if (r.status === 401 && path !== "login" && ACC.signedIn) signedOutHere();
     return { ok: r.ok, status: r.status, data };
   } catch { return { ok: false, status: 0, data: null }; }
 }
-async function loadCloudLooks() {
-  const r = await api("GET", "looks");
-  if (!r.ok || !r.data || !Array.isArray(r.data.looks)) return false;
-  const got = [];
-  for (const id of r.data.looks) {
-    if (!LOOK_ID.test(id)) continue;
-    const one = await api("GET", "looks/" + id);
-    if (!one.ok) continue;
-    try { const look = lookFromJSON(one.data); look.id = id; look.cloud = true; got.push(look); } catch { /* skip a damaged one */ }
+const onSiteHost = () => location.protocol === "https:" || /^(localhost|127\.0\.0\.1|.*\.localhost)$/.test(location.hostname);
+const cleanEntry = (x) => (x && LOOK_ID.test(x.id || "") ? { id: x.id, name: String(x.name || "Look").slice(0, 60), by: String(x.by || "").slice(0, 40), created: num(x.created, 0, 1e15) || 0 } : null);
+const entries = (d) => (d && Array.isArray(d.looks) ? d.looks.map(cleanEntry).filter(Boolean) : null);
+
+// Library: names and credits only, until someone adds a look.
+const LIB = { looks: null, adding: new Set() };
+async function loadLibrary() {
+  const r = await api("GET", "/library");
+  const list = r.ok ? entries(r.data) : null;
+  SITE.on = !!list;
+  document.querySelector('.tabs [data-view="library"]').hidden = !SITE.on;
+  LIB.looks = list;
+  renderLibrary();
+  return SITE.on;
+}
+function renderLibrary(msg, err) {
+  const ul = $("#libList");
+  ul.replaceChildren();
+  if (!LIB.looks) { ul.append(el("li", "muted", "The library didn't load. Check your connection and refresh.")); }
+  else if (!LIB.looks.length) ul.append(el("li", "muted", "Nothing here yet. Learn a look and share it to be the first."));
+  for (const x of LIB.looks || []) {
+    const li = el("li", "lib-item"), meta = el("div", "meta");
+    meta.append(el("span", "name", x.name), el("span", "sub", x.by ? "by " + x.by : "anonymous"));
+    const have = S.looks.some((l) => l.libId === x.id);
+    const b = el("button", have ? "ghost" : "primary", have ? "In your looks" : LIB.adding.has(x.id) ? "Adding…" : "Add to my looks");
+    b.type = "button"; b.disabled = have || LIB.adding.has(x.id);
+    b.onclick = () => addFromLibrary(x);
+    li.append(meta, b);
+    ul.append(li);
   }
-  got.sort((a, b) => a.created - b.created);
-  const ids = new Set(got.map((l) => l.id));
-  S.looks = [...S.looks.filter((l) => !l.cloud && !ids.has(l.id)), ...got];
-  return true;
+  const m = $("#libMsg"); m.textContent = msg || ""; m.classList.toggle("err", !!err);
 }
-function signedOutHere() {
-  ACC.signedIn = false;
-  const had = S.looks.some((l) => l.cloud);
-  S.looks = S.looks.filter((l) => !l.cloud);
-  if (had && !curLook()) selectLook(S.looks[0] ? S.looks[0].id : null); else renderLookList();
-  renderAccount();
-}
-function renderAccount(msg, err) {
-  const box = $("#account");
-  if (!ACC.on) { box.hidden = true; return; }
-  box.hidden = false; box.replaceChildren();
-  if (ACC.signedIn) {
-    box.append(el("p", "acc-head", "Your private looks are open"));
-    box.append(el("p", "sub", "Looks you save or import now stay in your account. Only you can open them."));
-    const out = el("button", "link small", "Sign out"); out.type = "button";
-    out.onclick = async () => { await api("POST", "logout"); signedOutHere(); };
-    box.append(out);
-  } else {
-    box.append(el("p", "acc-head", "Your private looks"));
-    box.append(el("p", "sub", "Sign in to open the looks only you can see."));
-    const form = el("form", "acc-form"), pw = el("input"), go = el("button", "primary small", "Sign in");
-    pw.type = "password"; pw.autocomplete = "current-password"; pw.placeholder = "Password"; pw.maxLength = 200; pw.required = true;
-    pw.setAttribute("aria-label", "Password");
-    form.append(pw, go);
-    form.onsubmit = async (e) => {
-      e.preventDefault();
-      if (ACC.busy) return;
-      ACC.busy = true; go.disabled = true;
-      const r = await api("POST", "login", { password: pw.value });
-      ACC.busy = false; go.disabled = false;
-      if (r.ok) {
-        ACC.signedIn = true;
-        const loaded = await loadCloudLooks();
-        renderLookList(); if (!curLook() && S.looks[0]) selectLook(S.looks[0].id);
-        renderAccount(loaded ? "" : "Signed in, but your looks didn't load. Refresh the page to try again.", !loaded);
-        return;
-      }
-      const why = r.data && r.data.error;
-      pw.value = "";
-      renderAccount(why === "locked" ? `Too many tries. Try again in ${r.data.minutes || 10} minutes.`
-        : why === "setup" ? "Private looks aren't set up on the site yet."
-        : why === "wrong" ? "That password didn't work." : "Couldn't reach the site. Check your connection.", true);
-    };
-    box.append(form);
-  }
-  if (msg) { const m = el("p", "msg" + (err ? " err" : ""), msg); box.append(m); }
-}
-async function moveToAccount(look) {
-  const was = look.cloud; look.cloud = true;
-  if (await storeLook(look)) { await removeLocal(look.id); editMsg(`${look.name} is now in your account.`); }
-  else look.cloud = was;
-  renderLookList();
-}
-const homeFor = () => (ACC.signedIn ? { cloud: true } : {});
-async function startAccount() {
-  if (location.protocol !== "https:" && !/^(localhost|127\.0\.0\.1|.*\.localhost)$/.test(location.hostname)) return;
-  const r = await api("GET", "status");
-  if (!r.ok || !r.data || typeof r.data.signedIn !== "boolean") return; // not on the site (e.g. a saved copy)
-  ACC.on = true; ACC.signedIn = r.data.signedIn;
-  if (ACC.signedIn) await loadCloudLooks();
-  renderAccount();
+async function addFromLibrary(x) {
+  LIB.adding.add(x.id); renderLibrary();
+  const r = await api("GET", "/library/" + x.id);
+  LIB.adding.delete(x.id);
+  let look;
+  try {
+    if (!r.ok) throw new Error(r.status === 404 ? "That look was taken down." : "Couldn't get that look. Check your connection and try again.");
+    look = { ...lookFromJSON(r.data), id: uid(), name: x.name, libId: x.id, created: Date.now() };
+  } catch (e) { renderLibrary(e.message, true); return; }
+  await storeLook(look);
+  S.looks.push(look);
+  selectLook(look.id);
+  renderLibrary(`Added ${look.name}. It's saved on this device. Open Edit photos to try it.`);
 }
 
+// Share one of your looks. It waits for Travis to approve it.
+function shareLook(look, tools) {
+  tools.replaceChildren();
+  const form = el("form", "share"), by = el("input"), go = el("button", "primary small", "Share"), no = el("button", "link small", "Cancel");
+  by.type = "text"; by.maxLength = 40; by.placeholder = "Credit (optional)"; by.autocomplete = "nickname";
+  by.setAttribute("aria-label", "Your name for the credit (optional)");
+  no.type = "button";
+  form.append(el("span", "sub", "Share this look to the public library? Only the look is sent, never photos."), by, go, no);
+  form.onclick = (e) => e.stopPropagation();
+  by.onkeydown = (e) => e.stopPropagation();
+  no.onclick = () => renderLookList();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    const r = await api("POST", "/library", { look: lookToJSON(look), by: by.value.trim() });
+    const why = r.data && r.data.error;
+    if (r.ok) { renderLookList(); editMsg(`Sent ${look.name}. It'll show up in the library once Travis approves it.`); return; }
+    go.disabled = false;
+    editMsg(why === "queue full" ? "The library has a lot waiting for review right now. Try again in a few days."
+      : r.status === 429 ? "That's the most shares for today. Try again tomorrow."
+      : r.status === 400 ? "The library couldn't take that look." : "Couldn't reach the site. Check your connection and try again.", true);
+  };
+  tools.append(form);
+  by.focus();
+}
+
+// ---------- owner admin, only at #admin ----------
+const ADM = { signedIn: false };
+async function openAdmin() {
+  const box = $("#adminBody");
+  box.replaceChildren(el("p", "muted", "Loading…"));
+  const r = await api("GET", "/me/status");
+  if (!r.ok || !r.data || typeof r.data.signedIn !== "boolean") { box.replaceChildren(el("p", "muted", "This only works on the Dump Studio site.")); return; }
+  ADM.signedIn = r.data.signedIn;
+  ADM.signedIn ? renderAdmin() : renderSignIn();
+}
+function renderSignIn(msg) {
+  const box = $("#adminBody");
+  const form = el("form", "acc-form"), pw = el("input"), go = el("button", "primary small", "Sign in");
+  pw.type = "password"; pw.autocomplete = "current-password"; pw.placeholder = "Password"; pw.maxLength = 200; pw.required = true;
+  pw.setAttribute("aria-label", "Password");
+  form.append(pw, go);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    const r = await api("POST", "/me/login", { password: pw.value });
+    go.disabled = false; pw.value = "";
+    if (r.ok) { ADM.signedIn = true; renderAdmin(); return; }
+    const why = r.data && r.data.error;
+    renderSignIn(why === "locked" ? `Too many tries. Try again in ${r.data.minutes || 10} minutes.`
+      : why === "setup" ? "Sign-in isn't set up on the site yet." : why === "wrong" ? "That password didn't work." : "Couldn't reach the site.");
+  };
+  box.replaceChildren(form);
+  if (msg) box.append(el("p", "msg err", msg));
+  pw.focus();
+}
+async function renderAdmin(msg, err) {
+  const box = $("#adminBody");
+  const [pend, pub] = await Promise.all([api("GET", "/me/pending"), api("GET", "/library")]);
+  if (pend.status === 401) { ADM.signedIn = false; renderSignIn("You were signed out."); return; }
+  box.replaceChildren();
+  const out = el("button", "link small", "Sign out"); out.type = "button";
+  out.onclick = async () => { await api("POST", "/me/logout"); ADM.signedIn = false; renderSignIn(); };
+  box.append(out);
+  if (msg) box.append(el("p", "msg" + (err ? " err" : ""), msg));
+
+  const p = entries(pend.data), q = entries(pub.data);
+  box.append(el("h2", null, `Waiting for you${p ? ` (${p.length})` : ""}`));
+  const pl = el("ul", "adm-list"); box.append(pl);
+  if (!p) pl.append(el("li", "muted", "Couldn't load the queue."));
+  else if (!p.length) pl.append(el("li", "muted", "Nothing waiting."));
+  for (const x of p || []) {
+    const li = admRow(x), cv = canvas(SW_W, SW_H);
+    li.prepend(cv);
+    api("GET", "/me/pending/" + x.id).then((r) => { if (r.ok) return renderImageData(swatchData(), { ...lookFromJSON(r.data), grain: null, vignette: null }, 1).then((d) => ctx2d(cv).putImageData(d, 0, 0)); }).catch(() => {});
+    const ok = el("button", "primary small", "Approve"), no = el("button", "ghost small", "Reject");
+    ok.type = no.type = "button";
+    ok.onclick = () => admAct("POST", "/me/pending/" + x.id, `Approved ${x.name}.`);
+    no.onclick = () => admAct("DELETE", "/me/pending/" + x.id, `Rejected ${x.name}.`);
+    li.querySelector(".btns").append(ok, no);
+    pl.append(li);
+  }
+  box.append(el("h2", null, "In the library"));
+  const ql = el("ul", "adm-list"); box.append(ql);
+  if (!q) ql.append(el("li", "muted", "Couldn't load the library."));
+  else if (!q.length) ql.append(el("li", "muted", "Nothing published yet."));
+  for (const x of q || []) {
+    const li = admRow(x), rm = el("button", "ghost small", "Remove"); rm.type = "button";
+    rm.onclick = () => admAct("DELETE", "/library/" + x.id, `Removed ${x.name}.`);
+    li.querySelector(".btns").append(rm);
+    ql.append(li);
+  }
+}
+function admRow(x) {
+  const li = el("li", "adm-item"), meta = el("div", "meta"), btns = el("div", "btns");
+  meta.append(el("span", "name", x.name), el("span", "sub", (x.by ? "by " + x.by : "anonymous") + (x.created ? " · " + new Date(x.created).toLocaleDateString() : "")));
+  li.append(meta, btns);
+  return li;
+}
+async function admAct(method, path, done) {
+  const r = await api(method, path);
+  if (r.status === 401) { ADM.signedIn = false; renderSignIn("You were signed out."); return; }
+  renderAdmin(r.ok ? done : "That didn't work. Try again.", !r.ok);
+  if (r.ok && SITE.on) loadLibrary();
+}
 function savePresetPrefs(look) { try { localStorage.setItem("dump-studio:preset", JSON.stringify({ name: look.name, strength: look.strength })); } catch { /* ignore */ } }
 
 // ---------- saving files ----------
@@ -293,7 +358,6 @@ function renderLookList() {
     const meta = el("div", "meta");
     meta.append(el("span", "name", look.name));
     const bits = [`Opens at ${pct(look.strength)}`];
-    if (look.cloud) bits.push("in your account");
     if (look.deltaE != null) bits.push(`match ${look.deltaE.toFixed(2)}`);
     meta.append(el("span", "sub", bits.join(" · ")));
     li.append(meta);
@@ -302,7 +366,7 @@ function renderLookList() {
       const b = (t, fn) => { const x = el("button", "link small", t); x.type = "button"; x.onclick = (e) => { e.stopPropagation(); fn(); }; tools.append(x); };
       b("Rename", () => renameLook(look));
       b("Export .cube", () => exportLook(look));
-      if (!look.builtIn && !look.cloud && ACC.signedIn) b("Move to my account", () => moveToAccount(look));
+      if (!look.builtIn && SITE.on && !look.libId) b("Share to the library", () => shareLook(look, tools));
       if (!look.builtIn) b("Delete", () => deleteLook(look));
       li.append(tools);
     }
@@ -361,13 +425,13 @@ $("#importCube").onchange = async (e) => {
     let look;
     if (/^\s*\{/.test(text)) {
       let j; try { j = JSON.parse(text); } catch { throw new Error("That file isn't a .cube or a Dump Studio look."); }
-      look = { ...lookFromJSON(j), id: uid(), created: Date.now(), ...homeFor() };
+      look = { ...lookFromJSON(j), id: uid(), created: Date.now()};
     } else {
       const { lut, title } = DumpCore.readCube(text);
       const n = DumpCore.lutSize(lut);
-      look = { id: uid(), name: title || f.name.replace(/\.cube$/i, ""), lut: n === 33 ? lut : resampleLut(lut, n), vignette: null, grain: null, strength: 1, deltaE: null, created: Date.now(), ...homeFor() };
+      look = { id: uid(), name: title || f.name.replace(/\.cube$/i, ""), lut: n === 33 ? lut : resampleLut(lut, n), vignette: null, grain: null, strength: 1, deltaE: null, created: Date.now()};
     }
-    if (!(await storeLook(look))) return;
+    await storeLook(look);
     S.looks.push(look);
     selectLook(look.id);
     editMsg(`Imported ${look.name}.`);
@@ -551,12 +615,21 @@ function dropZone(node, onFiles) {
 dropZone(viewer, addPhotos);
 
 // ---------- tabs ----------
+const VIEWS = ["edit", "learn", "library", "about", "admin"];
 function showView(v) {
   document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.view === v));
-  $("#edit").hidden = v !== "edit"; $("#learn").hidden = v !== "learn";
+  for (const x of VIEWS) $("#" + x).hidden = x !== v;
   if (v === "edit") paint();
+  if (v === "library" && SITE.on) loadLibrary();
+  if (v === "admin") openAdmin();
 }
-document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => showView(b.dataset.view)));
+document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  showView(b.dataset.view);
+}));
+// The owner's admin has no tab: it opens only at #admin.
+const fromHash = () => { if (location.hash === "#admin") showView("admin"); };
+window.addEventListener("hashchange", fromHash);
 
 // ---------- Learn a look ----------
 const L = { pairs: [], result: null, work: null };
@@ -752,11 +825,11 @@ async function showResult() {
 
 $("#saveLook").onclick = async () => {
   const R = L.result; if (!R) return;
-  const look = { id: uid(), name: $("#lookName").value.trim() || "My look", lut: R.lut, vignette: R.vignette, grain: R.grain, strength: 1, deltaE: R.deltaE, created: Date.now(), ...homeFor() };
-  if (!(await storeLook(look))) { learnMsg("Couldn't save that to your account. Check your connection and try again.", true); return; }
+  const look = { id: uid(), name: $("#lookName").value.trim() || "My look", lut: R.lut, vignette: R.vignette, grain: R.grain, strength: 1, deltaE: R.deltaE, created: Date.now()};
+  await storeLook(look);
   S.looks.push(look);
   selectLook(look.id);
-  learnMsg(storageOk || look.cloud ? "" : "Saved for now. This browser won't keep it after you close the page.");
+  learnMsg(storageOk ? "" : "Saved for now. This browser won't keep it after you close the page.");
   showView("edit");
   editMsg(`Saved ${look.name}. Add photos to try it.`);
 };
@@ -772,7 +845,7 @@ $("#pairDrop").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.
   S.looks = [...(preset ? [preset] : []), ...saved];
   renderLookList(); renderPairs(); renderStrip(); updateButtons();
   selectLook(S.looks[0] ? S.looks[0].id : null);
-  await startAccount();
-  if (!curLook() && S.looks[0]) selectLook(S.looks[0].id); else renderLookList();
+  fromHash();
+  if (onSiteHost() && (await loadLibrary())) renderLookList(); // shows "Share to the library"
 })();
 }
