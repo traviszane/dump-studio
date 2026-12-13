@@ -29,6 +29,17 @@ labeled **Approximate**. Drop any photo to try it on.
   to save the new strength with the look. Then **Apply**. New files go to `~/Pictures/Dump Studio/Exports/`; originals are never changed.
   Videos keep their audio; iPhone HDR videos are converted to standard range.
 
+## In a browser (no install)
+
+`browser/` is a one-file web version of the Look Lab and looks: learn a look from
+before/after pairs, set its strength (0–150%), and download your photos with it. It's
+the same math as the Mac app (a test checks they fit the same LUT), and everything runs
+in the browser: photos are never uploaded. Looks are kept in that browser.
+
+`make browser` builds `browser/dist/index.html`. Put that one file on any web host.
+Not in the browser version yet: video, cropped or rotated edits (export edits uncropped),
+and the Dump Builder.
+
 ## Dump Builder
 
 Coming in the next build step.

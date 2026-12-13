@@ -1,0 +1,37 @@
+"""Build browser/dist/index.html: one self-contained page (no server needed).
+
+Usage: python browser/build.py [--preset path/to/look.cube --preset-report report.json]
+The preset is optional; without it the page starts with no looks.
+"""
+import argparse, base64, json, pathlib
+import numpy as np
+
+here = pathlib.Path(__file__).parent
+ap = argparse.ArgumentParser()
+ap.add_argument("--preset"); ap.add_argument("--preset-report"); ap.add_argument("--preset-name", default="Your VSCO look")
+ap.add_argument("--out", default=str(here / "dist" / "index.html"))
+a = ap.parse_args()
+
+src = lambda n: (here / "src" / n).read_text()
+core, worker, app, css, html = src("core.js"), src("worker.js"), src("app.js"), src("style.css"), src("index.html")
+for name, text in [("core", core), ("worker", worker), ("app", app)]:
+    assert "</script" not in text.lower(), name
+
+preset = ""
+if a.preset:
+    import sys
+    sys.path.insert(0, str(here.parent / "src"))
+    from dump_studio.looks import cube
+    lut = cube.read_cube(a.preset)  # (n, n, n, 3), [r, g, b]
+    u16 = np.round(np.clip(lut, 0, 1) * 65535).astype("<u2").reshape(-1)
+    rep = json.loads(pathlib.Path(a.preset_report).read_text()) if a.preset_report else {}
+    p = {"name": a.preset_name, "lut16": base64.b64encode(u16.tobytes()).decode(),
+         "vignette": rep.get("vignette"), "grain": rep.get("grain"),
+         "deltaE": round(rep["delta_e"], 2) if "delta_e" in rep else None}
+    preset = "window.DUMP_PRESET = " + json.dumps(p).replace("<", "\\u003c") + ";"
+
+out = (html.replace("/*STYLE*/", css).replace("/*WORKER*/", core + "\n" + worker)
+       .replace("/*PRESET*/", preset).replace("/*APP*/", core + "\n" + app))
+pathlib.Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+pathlib.Path(a.out).write_text(out)
+print(a.out, f"{len(out)/1024:.0f} KB")

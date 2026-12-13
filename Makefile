@@ -4,7 +4,7 @@ PY     := $(VENV)/bin/python
 MODEL_URL := https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite
 MODEL  := src/dump_studio/assets/models/blaze_face_short_range.tflite
 
-.PHONY: setup run test build clean
+.PHONY: setup run test build browser clean
 
 setup: ## One-time: venv, Python deps, web deps, face model, pre-commit test hook
 	@$(PYTHON) -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else "Python 3.11+ required")'
@@ -25,6 +25,9 @@ test: ## All tests, offline
 
 build: ## Build the web UI into src/dump_studio/static/
 	cd web && npm run build
+
+browser: ## Build the browser-only Look Lab into browser/dist/index.html (one file, no server)
+	$(PY) browser/build.py
 
 clean:
 	rm -rf $(VENV) .pytest_cache src/*.egg-info src/dump_studio/static web/node_modules

@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dump Studio</title>
+<meta name="claude:search" content="Dump Studio is a photo look editor that learns a color grade from before-and-after pairs and applies it to new photos. You drop original and edited photos to learn a look, then adjust its strength with a slider and download the results. It has a dark darkroom-style interface with a large photo preview, a looks list and a strength slider. Similar to a LUT maker or a VSCO-style filter app.">
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&display=swap">
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="dot"></span>Dump Studio</div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-view="edit" aria-selected="true">Edit photos</button>
+    <button role="tab" data-view="learn" aria-selected="false">Learn a look</button>
+  </nav>
+</header>
+
+<main>
+  <section id="edit" class="view">
+    <aside class="looks">
+      <div class="looks-head"><h2>Looks</h2>
+        <label class="link">Import .cube<input id="importCube" type="file" accept=".cube,text/plain" hidden></label>
+      </div>
+      <ul id="lookList" class="look-list"></ul>
+    </aside>
+
+    <div class="stage">
+      <div id="viewer" class="viewer" tabindex="0" aria-label="Photo preview. Press and hold to see the original.">
+        <canvas id="view"></canvas>
+        <div id="empty" class="empty">
+          <p class="big">Drop photos here</p>
+          <p>or <label class="link">pick photos<input id="pickPhotos" type="file" accept="image/*" multiple hidden></label>. They stay on this device.</p>
+        </div>
+        <div id="badge" class="badge" hidden>Original</div>
+      </div>
+
+      <div class="controls">
+        <div class="strength">
+          <div class="strength-row">
+            <label for="strength">Strength</label>
+            <output id="strengthOut">100%</output>
+          </div>
+          <div class="slider">
+            <input id="strength" type="range" min="0" max="150" step="1" value="100">
+            <div class="tick" style="--at:66.667%"><span>Your edit</span></div>
+          </div>
+          <button id="makeDefault" class="link small" hidden></button>
+        </div>
+        <div class="actions">
+          <button id="holdBtn" class="ghost">Hold to compare</button>
+          <button id="saveOne" class="primary" disabled>Download this photo</button>
+          <button id="saveAll" class="ghost" disabled>Download all</button>
+          <button id="shareAll" class="ghost" hidden>Save to Photos</button>
+        </div>
+        <p id="editMsg" class="msg" aria-live="polite"></p>
+      </div>
+
+      <div class="strip-wrap">
+        <div id="strip" class="strip"></div>
+        <label class="add">+ Add photos<input id="pickMore" type="file" accept="image/*" multiple hidden></label>
+      </div>
+    </div>
+  </section>
+
+  <section id="learn" class="view" hidden>
+    <div class="learn-wrap">
+      <div class="learn-intro">
+        <h1>Teach it a look</h1>
+        <p>Drop a few photos before and after your VSCO edit. Four pairs with different light work well. I pair them up by name or by what's in them, then learn the colors, corner shading and grain.</p>
+      </div>
+
+      <div id="pairDrop" class="drop" tabindex="0">
+        <p class="big">Drop originals and edits together</p>
+        <p><label class="link">or pick files<input id="pickPairs" type="file" accept="image/*" multiple hidden></label></p>
+      </div>
+
+      <div id="pairs" class="pairs"></div>
+
+      <div class="learn-actions">
+        <button id="learnBtn" class="primary" disabled>Learn this look</button>
+        <span id="pairCount" class="muted"></span>
+      </div>
+      <div id="progress" class="progress" hidden>
+        <div class="bar"><div id="progBar"></div></div>
+        <p id="progText" class="muted"></p>
+      </div>
+      <p id="learnMsg" class="msg" aria-live="polite"></p>
+
+      <div id="result" class="result" hidden>
+        <div class="score">
+          <div class="score-num" id="scoreNum"></div>
+          <div>
+            <h2 id="scoreHead"></h2>
+            <p id="scoreText" class="muted"></p>
+          </div>
+        </div>
+        <div id="compares" class="compares"></div>
+        <div class="save-row">
+          <label for="lookName">Name</label>
+          <input id="lookName" type="text" value="My look" maxlength="60">
+          <button id="saveLook" class="primary">Save look</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">Everything runs in this browser. Photos are never uploaded.</footer>
+
+<script id="worker-src" type="text/plain">/*WORKER*/</script>
+<script>/*PRESET*/</script>
+<script>/*APP*/</script>
+</body>
+</html>
