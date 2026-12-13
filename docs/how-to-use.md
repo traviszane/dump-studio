@@ -44,9 +44,33 @@ of your devices, and nobody else can see them. Looks you save or import while si
 go to your account; **Move to my account** moves a look from this device. **Import** takes a
 `.cube` file or a Dump Studio look file (`.json`, which also keeps grain and vignette).
 Never build the public page with `--preset`: that would put your look in it.
-Not in the browser version yet: video, cropped or rotated edits (export edits uncropped),
-and the Dump Builder.
+Not in the browser version yet: video in the carousel maker, and cropped or rotated
+edits (export edits uncropped).
 
-## Dump Builder
+## Dump Builder (carousel maker)
 
-Coming in the next build step.
+In the browser version, open the **Carousel** tab and drop in a batch of photos (up to
+180; above that it leaves out near-duplicates and the weakest shots). It builds an
+Instagram carousel of up to 20 slides:
+
+- **Moments:** photos taken close together (by the camera's date) stay on the same
+  slide, and near-duplicates are never split up.
+- **Order:** by time, or **Color flow**, which walks from one palette to the next.
+- **Slides:** auto picks about 3 to 4 photos a slide; the slider sets your own count.
+  Slides stay even in size.
+- **Layouts:** mosaic, grid, polaroid, film strip and scrapbook, with gap, margin,
+  rounded corners, a background (auto from the photos, a solid color or your palette)
+  and an optional date caption from the camera date.
+- **Big photo:** the best photo on each slide (sharp, well exposed, with faces) gets
+  the biggest spot. Crops keep faces and the main subject in frame. Where the browser
+  has no face detector, it guesses from skin tones and detail.
+- **Editing:** tap a photo for Swap, Make it the big one, move it to the slide before or
+  after, Keep on this slide, zoom and drag to reframe, or Remove. On a computer you can
+  drag a photo onto another to swap them, or onto a slide in the strip to move it.
+  **Lock slide** keeps a slide as it is; **Shuffle** rebuilds the others. Undo and redo
+  work for everything (Cmd-Z).
+- **Look:** pick one of your looks and its strength to grade every slide.
+- **Export:** 1080 px wide JPGs at quality 95, named 01.jpg to 20.jpg in posting order.
+  On a phone, **Share** sends them to Photos.
+
+Size is 4:5 (1080 x 1350) or 3:4 (1080 x 1440). Video comes in a later step.

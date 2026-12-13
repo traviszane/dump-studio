@@ -553,8 +553,9 @@ dropZone(viewer, addPhotos);
 // ---------- tabs ----------
 function showView(v) {
   document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.view === v));
-  $("#edit").hidden = v !== "edit"; $("#learn").hidden = v !== "learn";
+  for (const id of ["edit", "dump", "learn"]) $("#" + id).hidden = v !== id;
   if (v === "edit") paint();
+  window.dispatchEvent(new CustomEvent("dumpview", { detail: v }));
 }
 document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => showView(b.dataset.view)));
 
@@ -764,6 +765,9 @@ $("#saveLook").onclick = async () => {
 $("#pickPairs").onchange = (e) => { addPairFiles(e.target.files); e.target.value = ""; };
 dropZone($("#pairDrop"), addPairFiles);
 $("#pairDrop").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#pickPairs").click(); } };
+
+// ---------- for the carousel maker (carousel.js) ----------
+window.DumpApp = { el, canvas, ctx2d, fitSize, loadImage, saveFile, renderImageData, looks: () => S.looks, curLookId: () => S.lookId };
 
 // ---------- start ----------
 (async () => {

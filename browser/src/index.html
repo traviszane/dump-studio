@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dump Studio</title>
-<meta name="claude:search" content="Dump Studio is a photo look editor that learns a color grade from before-and-after pairs and applies it to new photos. You drop original and edited photos to learn a look, then adjust its strength with a slider and download the results. It has a dark darkroom-style interface with a large photo preview, a looks list and a strength slider. Similar to a LUT maker or a VSCO-style filter app.">
+<meta name="claude:search" content="Dump Studio is a photo look editor that learns a color grade from before-and-after pairs and applies it to new photos. You drop original and edited photos to learn a look, then adjust its strength with a slider and download the results. A Carousel tab turns a batch of photos into Instagram carousel slides, grouping them into moments, picking layouts like mosaic, grid, polaroid and film strip, and exporting numbered slides. It has a dark darkroom-style interface with a large photo preview, a looks list and a strength slider. Similar to a LUT maker or a VSCO-style filter app.">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&display=swap">
@@ -15,6 +15,7 @@
   <div class="brand"><span class="dot"></span>Dump Studio</div>
   <nav class="tabs" role="tablist">
     <button role="tab" data-view="edit" aria-selected="true">Edit photos</button>
+    <button role="tab" data-view="dump" aria-selected="false">Carousel</button>
     <button role="tab" data-view="learn" aria-selected="false">Learn a look</button>
   </nav>
 </header>
@@ -65,6 +66,89 @@
         <label class="add">+ Add photos<input id="pickMore" type="file" accept="image/*" multiple hidden></label>
       </div>
     </div>
+  </section>
+
+  <section id="dump" class="view" hidden>
+    <div class="dump-main">
+      <div id="dumpEmpty" class="dump-empty">
+        <div class="fan" aria-hidden="true"><i></i><i></i><i></i></div>
+        <h1>Your camera roll, as a carousel</h1>
+        <p>Drop in a whole batch of photos. I sort them by when they were taken, keep shots from the same moment together, and lay them out as up to 20 collage slides for Instagram.</p>
+        <label class="primary btn-label">Pick photos<input id="dPick" type="file" accept="image/*" multiple hidden></label>
+        <p class="muted small">or drop them anywhere here. They stay on this device. Video comes in the next version.</p>
+      </div>
+      <div id="dumpStage" hidden>
+        <div class="dump-bar">
+          <span id="slideNo" class="slide-no"></span>
+          <button id="lockSlide" class="ghost sm" aria-pressed="false">Lock slide</button>
+          <span class="grow"></span>
+          <button id="dUndo" class="ghost sm" title="Undo (Cmd+Z)">Undo</button>
+          <button id="dRedo" class="ghost sm" title="Redo (Shift+Cmd+Z)">Redo</button>
+          <button id="dShuffle" class="ghost sm" title="Remix everything that isn't locked">Shuffle</button>
+        </div>
+        <div class="car-wrap">
+          <button id="dPrev" class="nav" aria-label="Previous slide">&#8249;</button>
+          <div id="car" class="car" tabindex="0" aria-label="Carousel preview. Use the arrow keys to move between slides."></div>
+          <button id="dNext" class="nav" aria-label="Next slide">&#8250;</button>
+        </div>
+        <p id="dHint" class="muted small hint">Tap a photo to swap it, move it, make it the big one or change what's in frame. Drag a photo onto a slide below to move it there.</p>
+        <div id="tool" class="tool" hidden>
+          <span id="tName" class="t-name"></span>
+          <button id="tSwap" class="ghost sm" aria-pressed="false">Swap</button>
+          <button id="tHero" class="ghost sm">Make it the big one</button>
+          <button id="tLeft" class="ghost sm" aria-label="Move to the previous slide">&#8592; Move</button>
+          <button id="tRight" class="ghost sm" aria-label="Move to the next slide">Move &#8594;</button>
+          <button id="tPin" class="ghost sm">Keep on this slide</button>
+          <label class="zoom">Zoom <input id="tZoom" type="range" min="1" max="2.5" step="0.05" value="1"></label>
+          <button id="tReset" class="ghost sm">Reset crop</button>
+          <button id="tRemove" class="ghost sm danger">Remove</button>
+          <button id="tDone" class="link small">Done</button>
+          <p class="muted small t-tip">Drag the photo to change what's in frame.</p>
+        </div>
+        <div class="sstrip-wrap">
+          <div id="sStrip" class="sstrip" aria-label="Slides"></div>
+          <label class="add sadd">+ Add photos<input id="dPickMore" type="file" accept="image/*" multiple hidden></label>
+        </div>
+        <p id="dumpMsg" class="msg" aria-live="polite"></p>
+      </div>
+    </div>
+
+    <aside class="dump-side">
+      <div class="side-head"><h2>Carousel</h2><span id="dCount" class="muted small"></span></div>
+      <div class="field">
+        <div class="row"><label for="dSlides">Slides</label><output id="dSlidesOut"></output></div>
+        <input id="dSlides" type="range" min="1" max="20" step="1" value="20">
+        <button id="dAuto" class="link small">Even out automatically</button>
+      </div>
+      <div class="field two">
+        <label>Size<select id="dRatio"><option value="4:5">4:5 portrait</option><option value="3:4">3:4 tall</option></select></label>
+        <label>Order<select id="dOrder"><option value="time">When taken</option><option value="color">Color flow</option></select></label>
+      </div>
+      <div class="field">
+        <label>Style<select id="dStyle"><option value="mosaic">Mosaic</option><option value="grid">Clean grid</option><option value="polaroid">Polaroid</option><option value="filmstrip">Film strip</option><option value="scrapbook">Scrapbook</option></select></label>
+      </div>
+      <div class="field"><div class="row"><label for="dGutter">Spacing</label></div><input id="dGutter" type="range" min="0" max="48" step="1"></div>
+      <div class="field"><div class="row"><label for="dMargin">Border</label></div><input id="dMargin" type="range" min="0" max="120" step="2"></div>
+      <div class="field" id="dRadiusRow"><div class="row"><label for="dRadius">Corners</label></div><input id="dRadius" type="range" min="0" max="48" step="1"></div>
+      <div class="field">
+        <label>Background<select id="dBg"><option value="auto">From the photos, light</option><option value="autodark">From the photos, dark</option><option value="solid">One color</option><option value="palette">My palette</option></select></label>
+        <div id="dColorRow" class="colors" hidden><input id="dColor" type="color" aria-label="Background color"></div>
+        <div id="dPalRow" class="colors" hidden><input class="pal" type="color" aria-label="Palette color 1"><input class="pal" type="color" aria-label="Palette color 2"><input class="pal" type="color" aria-label="Palette color 3"></div>
+      </div>
+      <label class="check"><input id="dCaption" type="checkbox"> Show the date on each slide</label>
+      <div class="field">
+        <label>Look<select id="dLook"></select></label>
+        <div id="dStrengthRow" class="sub-field">
+          <div class="row"><label for="dStrength">Strength</label><output id="dStrengthOut">100%</output></div>
+          <input id="dStrength" type="range" min="0" max="150" step="1" value="100">
+        </div>
+      </div>
+      <div class="side-actions">
+        <button id="dExport" class="primary" disabled>Download slides</button>
+        <button id="dShare" class="ghost" hidden disabled>Save to Photos</button>
+        <button id="dClear" class="link small" hidden>Start over</button>
+      </div>
+    </aside>
   </section>
 
   <section id="learn" class="view" hidden>

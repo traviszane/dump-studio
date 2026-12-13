@@ -39,6 +39,7 @@ Make a synthetic demo pair: `.venv/bin/python -m dump_studio.synth ~/Desktop/pai
 | `src/dump_studio/looks/` | Look Lab: `align`, `lut_fit`, `fit` (pipeline), `effects` (grain/vignette), `approx`, `cube`, `color`, `store`, `apply` |
 | `src/dump_studio/dump/` | Dump Builder (analysis, distribution, layouts, render, export) |
 | `src/dump_studio/synth.py` | Procedural test photo + known "VSCO-like" look (tests and demos) |
+| `browser/` | One-file web version: `core.js` (LUT fit, port of `looks/`), `dump.js` (carousel planning and layouts, Node-tested in `browser/tests/dump.test.js`), `app.js` + `carousel.js` (UI); `build.py` makes `dist/index.html` |
 | `web/` | Svelte + Vite UI source; builds to `src/dump_studio/static/` (gitignored) |
 | `tests/` | pytest suite; offline; never reads real photos |
 | `docs/how-to-use.md` | End-user guide |

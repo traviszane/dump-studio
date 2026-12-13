@@ -1,0 +1,179 @@
+// Dump Builder core tests (run by tests/test_dump_core.py, or `node browser/tests/dump.test.js`).
+const assert = require("assert");
+const D = require("../src/dump.js");
+
+const results = [];
+function test(name, fn) { try { fn(); results.push({ name, ok: true }); } catch (e) { results.push({ name, ok: false, err: String(e && e.stack || e) }); } }
+
+const sum = (a) => a.reduce((x, y) => x + y, 0);
+
+test("67 items over 20 slides: sizes differ by at most 1", () => {
+  const s = D.splitSizes(67, 20);
+  assert.strictEqual(s.length, 20); assert.strictEqual(sum(s), 67);
+  assert.ok(Math.max(...s) - Math.min(...s) <= 1, s.join(","));
+  assert.strictEqual(s.filter((x) => x === 4).length, 7);
+});
+
+test("every N from 1 to 180 and S up to 20 is balanced", () => {
+  for (let n = 1; n <= 180; n += 7) for (let S = 1; S <= 20; S += 3) {
+    const s = D.splitSizes(n, S), want = Math.min(S, n);
+    assert.strictEqual(s.length, want); assert.strictEqual(sum(s), n);
+    assert.ok(Math.max(...s) - Math.min(...s) <= 1, `${n}/${S}: ${s}`);
+  }
+});
+
+test("17 videos among 67 items never share a slide", () => {
+  const r = D.drng(5), video = Array.from({ length: 67 }, () => false);
+  let placed = 0; while (placed < 17) { const i = Math.floor(r() * 67); if (!video[i]) { video[i] = true; placed++; } }
+  const items = video.map((v, i) => ({ id: "v" + i, time: i * 30000, video: v, name: "m" + i }));
+  const slides = D.planSlides(items, 20);
+  assert.strictEqual(slides.length, 20); assert.strictEqual(new Set(slides.flat()).size, 67);
+  for (const s of slides) { const v = s.filter((id) => video[+id.slice(1)]).length; assert.ok(v <= 1, `slide with ${v} videos`); }
+  const sizes = slides.map((s) => s.length);
+  assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1);
+});
+
+function momentItems(sizes, gapMin = 240) {
+  const items = []; let t = Date.UTC(2026, 5, 1, 12), id = 0;
+  for (const m of sizes) { for (let i = 0; i < m; i++) { items.push({ id: "p" + id++, time: t, name: `IMG_${id}.jpg`, a: null }); t += 20000; } t += gapMin * 60000; }
+  return items;
+}
+
+test("moments stay together when sizes allow", () => {
+  const items = momentItems([3, 3, 3, 3, 4, 4]);
+  const { moment } = D.findMoments(items);
+  assert.strictEqual(new Set(moment).size, 6);
+  const slides = D.planSlides(items, 6);
+  const byId = new Map(items.map((it, i) => [it.id, moment[i]]));
+  for (const s of slides) assert.strictEqual(new Set(s.map((id) => byId.get(id))).size, 1);
+});
+
+test("a long moment is cut at its biggest gap", () => {
+  const items = []; let t = 0;
+  const gaps = [10, 10, 10, 50, 10, 10, 10];
+  for (let i = 0; i < 8; i++) { items.push({ id: "x" + i, time: t * 1000, name: "a" + i }); t += gaps[i] || 10; }
+  const s = D.planSlides(items, 2);
+  assert.deepStrictEqual(s.map((x) => x.length), [4, 4]);
+  assert.strictEqual(s[0][3], "x3");
+});
+
+test("near-duplicates are never split from each other", () => {
+  const items = momentItems([2, 2, 2]);
+  items.forEach((it, i) => { it.a = { dhash: i % 2 ? "ffffffffffffffff" : "fffffffffffffffe" }; it.time = i * 3600 * 1000 * 5; });
+  const { moment } = D.findMoments(items);
+  assert.strictEqual(moment[0], moment[1]);
+});
+
+test("locked slides and pinned items survive a reshuffle", () => {
+  const items = momentItems([4, 4, 4, 4, 4]).map((it, i) => ({ ...it, score: i / 20 }));
+  const first = D.planSlides(items, 5);
+  const locked = [{ index: 2, ids: first[2] }];
+  const pinId = first[4][1];
+  for (let seed = 1; seed < 6; seed++) {
+    const again = D.planSlides(items, 5, { lockedSlides: locked, pinned: { [pinId]: 4 }, seed, jitter: 3 });
+    assert.deepStrictEqual(again[2], first[2]);
+    assert.ok(again[4].includes(pinId));
+    assert.strictEqual(sum(again.map((s) => s.length)), 20);
+    assert.strictEqual(new Set(again.flat()).size, 20);
+  }
+});
+
+test("color flow keeps moments whole and returns every item", () => {
+  const items = momentItems([3, 3, 3, 3]).map((it, i) => ({ ...it, a: { meanLab: [[80, 0, 0], [20, 0, 0], [60, 40, 40], [30, -30, 0]][Math.floor(i / 3)], dhash: null } }));
+  const out = D.orderItems(items, "color");
+  assert.strictEqual(out.length, 12);
+  for (let k = 0; k < 4; k++) { const L = out.slice(k * 3, k * 3 + 3).map((x) => x.a.meanLab[0]); assert.strictEqual(new Set(L).size, 1); }
+});
+
+test("trimToFit drops near-duplicates first", () => {
+  const items = Array.from({ length: 10 }, (_, i) => ({ id: "t" + i, time: i, score: 0.5, a: { dhash: i === 5 ? "0000000000000001" : i === 4 ? "0000000000000000" : ["0f0f0f0f0f0f0f0f", "ff00ff00ff00ff00", "123456789abcdef0", "fedcba9876543210", "x", "y", "a5a5a5a5a5a5a5a5", "5a5a5a5a5a5a5a5a", "0000ffff0000ffff", "ffff0000ffff0000"][i] } }));
+  const keep = D.trimToFit(items, 9);
+  assert.strictEqual(keep.length, 9); assert.ok(!keep.includes("t5"));
+});
+
+// a fake analysis with a saliency blob and optional face
+function fakeA(w, h, blob, faces = []) {
+  const gw = w >= h ? 32 : Math.round((32 * w) / h), gh = w >= h ? Math.round((32 * h) / w) : 32, d = [];
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) d.push(Math.exp(-(((x + 0.5) / gw - blob.x) ** 2 + ((y + 0.5) / gh - blob.y) ** 2) / 0.005));
+  return { w, h, faces, sal: { w: gw, h: gh, d } };
+}
+
+test("smart crop keeps an off-center face fully inside", () => {
+  const face = { x: 0.8, y: 0.3, w: 0.12, h: 0.16 };
+  const c = D.smartCrop(fakeA(4032, 3024, { x: 0.2, y: 0.5 }, [face]), 4 / 5);
+  assert.ok(c.x <= face.x && c.x + c.w >= face.x + face.w, JSON.stringify(c));
+  assert.ok(Math.abs(c.w / c.h * 4032 / 3024 - 0.8) < 1e-6);
+});
+
+test("smart crop follows the subject when there is no face", () => {
+  const c = D.smartCrop(fakeA(4032, 3024, { x: 0.85, y: 0.5 }), 1);
+  assert.ok(c.x + c.w / 2 > 0.6, JSON.stringify(c));
+  const f = D.smartCrop(fakeA(4032, 3024, { x: 0.85, y: 0.5 }), 1, { x: 0.1, y: 0.5 });
+  assert.strictEqual(f.x, 0);
+});
+
+const inside = (c, W, H) => c.x >= -0.5 && c.y >= -0.5 && c.x + c.w <= W + 0.5 && c.y + c.h <= H + 0.5;
+const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+
+test("every layout places every item once, inside the slide", () => {
+  const r = D.drng(9);
+  for (const style of D.STYLES) for (let n = 1; n <= 9; n++) for (const caption of [false, true]) {
+    const ars = Array.from({ length: n }, () => [4 / 3, 3 / 4, 1, 16 / 9, 9 / 16][Math.floor(r() * 5)]);
+    const L = D.layoutSlide(ars, Math.floor(r() * n), { style, W: 1080, H: 1350, gutter: 12, margin: 36, caption, seed: n });
+    assert.strictEqual(L.cells.length, n, style + n);
+    assert.deepStrictEqual([...L.cells.map((c) => c.i)].sort((a, b) => a - b), ars.map((_, i) => i));
+    for (const c of L.cells) { assert.ok(c.w > 20 && c.h > 20, `${style} ${n} tiny cell`); assert.ok(inside(c.frame || c, 1080 * 1.06, 1350 * 1.06), `${style} ${n} outside`); }
+    if (style === "grid" || style === "mosaic") {
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) assert.ok(overlap(L.cells[i], L.cells[j]) < 1, `${style} ${n} overlap`);
+      for (const c of L.cells) assert.ok(inside(c, 1080, 1350));
+    }
+  }
+});
+
+test("mosaic gives the hero the biggest cell", () => {
+  for (let n = 3; n <= 9; n++) {
+    const ars = Array.from({ length: n }, (_, i) => (i % 2 ? 4 / 3 : 3 / 4));
+    const L = D.layoutSlide(ars, 1, { style: "mosaic", W: 1080, H: 1350, gutter: 10, margin: 20, seed: 3 });
+    const area = (c) => c.w * c.h, hero = L.cells.find((c) => c.i === 1);
+    assert.ok(L.cells.every((c) => area(c) <= area(hero) + 1), "n=" + n);
+  }
+});
+
+test("EXIF capture date is read from a JPEG", () => {
+  // minimal little-endian TIFF: IFD0 with ExifIFD pointer -> DateTimeOriginal
+  const date = "2026:07:04 18:30:05\0";
+  const b = []; const w16 = (v) => b.push(v & 255, v >> 8); const w32 = (v) => b.push(v & 255, (v >> 8) & 255, (v >> 16) & 255, v >>> 24);
+  b.push(0x49, 0x49); w16(42); w32(8);
+  w16(1); w16(0x8769); w16(4); w32(1); w32(26); w32(0);
+  w16(1); w16(0x9003); w16(2); w32(date.length); w32(44); w32(0);
+  for (const ch of date) b.push(ch.charCodeAt(0));
+  const app1 = [0x45, 0x78, 0x69, 0x66, 0, 0, ...b];
+  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, (app1.length + 2) >> 8, (app1.length + 2) & 255, ...app1, 0xff, 0xd9]);
+  const t = D.exifDate(jpg.buffer);
+  assert.strictEqual(t, new Date(2026, 6, 4, 18, 30, 5).getTime());
+  assert.strictEqual(D.exifDate(new Uint8Array([1, 2, 3]).buffer), null);
+});
+
+test("analysis finds a bright subject and fills every field", () => {
+  const w = 320, h = 240, px = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const q = (y * w + x) * 4, inBlob = (x - 250) ** 2 + (y - 120) ** 2 < 30 ** 2;
+    px[q] = inBlob ? 240 : 40 + (x % 7); px[q + 1] = inBlob ? 60 : 70; px[q + 2] = inBlob ? 40 : 90; px[q + 3] = 255;
+  }
+  const a = D.analyze(px, w, h);
+  assert.strictEqual(a.dhash.length, 16);
+  assert.ok(a.palette.length >= 2 && a.sharpness > 0 && a.subject > 0);
+  const c = D.smartCrop(a, 0.6);
+  assert.ok(c.x + c.w > 250 / 320 && c.x < 250 / 320, JSON.stringify(c));
+  assert.ok(/^#[0-9a-f]{6}$/.test(D.slideBackground([a])));
+});
+
+test("default slide count", () => {
+  assert.strictEqual(D.defaultSlideCount(67), 20);
+  assert.strictEqual(D.defaultSlideCount(12), 4);
+  assert.strictEqual(D.defaultSlideCount(1), 1);
+});
+
+const failed = results.filter((r) => !r.ok);
+process.stdout.write(JSON.stringify({ passed: results.length - failed.length, failed }, null, 1) + "\n");
+process.exitCode = failed.length ? 1 : 0;
