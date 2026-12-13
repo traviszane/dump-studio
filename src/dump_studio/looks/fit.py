@@ -44,10 +44,18 @@ class LookFit:
         return float(np.mean([p.delta_e for p in self.pairs])) if self.pairs else 0.0
 
 
+def clamp_strength(strength: float) -> float:
+    return float(np.clip(strength, 0.0, config.load()["look"]["max_strength"]))
+
+
 def render(img: np.ndarray, lut: np.ndarray, grain: effects.Grain | None = None,
            vignette: effects.Vignette | None = None, strength: float = 1.0,
            seed: int = 0) -> np.ndarray:
-    """Apply a look to an sRGB float image (LUT → vignette → grain), clipped to [0,1]."""
+    """Apply a look to an sRGB float image (LUT → vignette → grain), clipped to [0,1].
+
+    strength scales the whole look: 0 = original, 1 = as learned, up to
+    [look].max_strength to push it further."""
+    strength = clamp_strength(strength)
     out = cube.apply(img, cube.blend(lut, strength))
     if vignette is not None:
         v = effects.Vignette(vignette.strength * strength, vignette.radius)

@@ -1,7 +1,7 @@
 """Saved looks: one folder per look under <home>/Looks/<slug>/
 
     look.cube   the LUT (exportable to Lightroom, Resolve, CapCut, etc.)
-    look.json   name, grain, vignette, accuracy, approximate flag, created
+    look.json   name, strength, grain, vignette, accuracy, approximate flag, created
     thumb.jpg   a sample photo with the look applied
 """
 
@@ -31,6 +31,7 @@ class Look:
     delta_e: float | None = None
     pairs: int = 0
     created: str = ""
+    strength: float = 1.0  # default strength when applying; the apply screen can change it
 
     @property
     def folder(self) -> Path:
@@ -38,7 +39,8 @@ class Look:
 
     def meta(self) -> dict:
         return {
-            "id": self.id, "name": self.name, "grain": self.grain.to_dict(),
+            "id": self.id, "name": self.name, "strength": self.strength,
+            "grain": self.grain.to_dict(),
             "vignette": self.vignette.to_dict(), "approximate": self.approximate,
             "delta_e": self.delta_e, "pairs": self.pairs, "created": self.created,
         }
@@ -53,16 +55,17 @@ def _unique_id(name: str) -> str:
 
 
 def save(name: str, lut, grain, vignette, approximate=False, delta_e=None, pairs=0,
-         thumb_src: np.ndarray | None = None) -> Look:
-    from .fit import render
+         thumb_src: np.ndarray | None = None, strength: float = 1.0) -> Look:
+    from .fit import clamp_strength, render
 
     look = Look(_unique_id(name), name.strip() or "Untitled", lut, grain, vignette,
-                approximate, delta_e, pairs, datetime.now().isoformat(timespec="seconds"))
+                approximate, delta_e, pairs, datetime.now().isoformat(timespec="seconds"),
+                round(clamp_strength(strength), 2))
     look.folder.mkdir(parents=True, exist_ok=True)
     cube.write_cube(lut, look.folder / "look.cube", title=look.name)
     (look.folder / "look.json").write_text(json.dumps(look.meta(), indent=2))
     if thumb_src is not None:
-        save_jpeg(render(resize_max(thumb_src, 600), lut, grain, vignette),
+        save_jpeg(render(resize_max(thumb_src, 600), lut, grain, vignette, look.strength),
                   look.folder / "thumb.jpg", quality=88)
     return look
 
@@ -74,7 +77,7 @@ def load(look_id: str) -> Look:
         meta["id"], meta["name"], cube.read_cube(folder / "look.cube"),
         effects.Grain(**meta.get("grain", {})), effects.Vignette(**meta.get("vignette", {})),
         meta.get("approximate", False), meta.get("delta_e"), meta.get("pairs", 0),
-        meta.get("created", ""),
+        meta.get("created", ""), float(meta.get("strength", 1.0)),
     )
 
 
@@ -93,9 +96,13 @@ def list_looks() -> list[dict]:
 def update(look_id: str, **changes) -> dict:
     f = paths.looks_dir() / look_id / "look.json"
     meta = json.loads(f.read_text())
+    from .fit import clamp_strength
+
     for k in ("name", "grain", "vignette"):
         if k in changes and changes[k] is not None:
             meta[k] = changes[k]
+    if changes.get("strength") is not None:
+        meta["strength"] = round(clamp_strength(changes["strength"]), 2)
     f.write_text(json.dumps(meta, indent=2))
     return meta
 

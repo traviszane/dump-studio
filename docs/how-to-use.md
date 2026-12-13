@@ -13,6 +13,9 @@ Everything runs on your Mac; your files live in `~/Pictures/Dump Studio/`.
    invisible to most people), a before/after slider (**vs VSCO**, **vs Original**) and a
    **Heatmap** showing where the learned look differs from your edit.
 4. Adjust **Strength**, **Grain** and **Vignette** if you like, name the look and **Save look**.
+   Strength runs from 0% (off) to 150%: 100% matches your VSCO edit (the tick on the slider;
+   double-click the slider to snap back to it), lower tones the look down, higher pushes it
+   further. The strength you save becomes the look's default.
 
 No originals? Click **Use edited photos only**. The look is estimated from your edits and
 labeled **Approximate**. Drop any photo to try it on.
@@ -21,8 +24,9 @@ labeled **Approximate**. Drop any photo to try it on.
 
 - **Export .cube** to use the look in Lightroom, CapCut, Resolve, etc. (grain and vignette are
   Dump Studio extras and aren't in the .cube).
-- Pick a look, then **Choose photos & videos…** or **Choose a folder…**. Set strength, then
-  **Apply**. New files go to `~/Pictures/Dump Studio/Exports/`; originals are never changed.
+- Pick a look, then **Choose photos & videos…** or **Choose a folder…**. The look opens at its
+  saved strength; move the slider to change it for this batch, or click **Make … the default**
+  to save the new strength with the look. Then **Apply**. New files go to `~/Pictures/Dump Studio/Exports/`; originals are never changed.
   Videos keep their audio; iPhone HDR videos are converted to standard range.
 
 ## Dump Builder

@@ -77,6 +77,10 @@ User data lives **outside the repo** in `~/Pictures/Dump Studio/` (`Looks/`, `Pr
 - **Pipeline** (`looks/fit.py`): alternate LUT fit and vignette estimate (3 rounds), grain from
   a full-res crop (robust std + autocorrelation width), score = mean CIEDE2000 on 15%
   held-out pixels after a σ 2.5 blur (color only, grain excluded).
+- **Strength** (`cube.blend`, `fit.render`): one number scales the whole look. The LUT is mixed
+  with the identity LUT (exact, since trilinear lookup is linear in the nodes); above 1 it
+  extrapolates and clips to [0, 1]. Grain and vignette scale by the same number. Range is
+  0 to `[look].max_strength` (1.5); each saved look stores its default in `look.json`.
 - **Video looks** (`media/video.py`): HDR→SDR is folded into the LUT (65³) so ffmpeg `lut3d`
   does everything; vignette via a 16-bit mask + `blend`, grain via a looped grain clip +
   `grainmerge`. Audio copied, metadata kept.

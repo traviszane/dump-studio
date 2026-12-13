@@ -13,7 +13,8 @@ CONFIG_FILE = ROOT / "config.toml"
 DEFAULTS: dict = {
     "server": {"host": "127.0.0.1", "port": 8765},
     "paths": {"home": "~/Pictures/Dump Studio"},
-    "look": {"lut_size": 33, "fit_samples": 400_000, "smoothness": 0.1, "prior": 0.002},
+    "look": {"lut_size": 33, "fit_samples": 400_000, "smoothness": 0.1, "prior": 0.002,
+             "max_strength": 1.5},
     "dump": {
         "max_slides": 20,
         "max_items_per_slide": 9,

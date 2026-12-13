@@ -4,7 +4,7 @@
   import Slider from "../lib/Slider.svelte";
   import { api, qs, pollJob, preload, thumbUrl } from "../lib/api.js";
 
-  let { looks = [], refresh, gotoLab, selectedId = $bindable(null) } = $props();
+  let { looks = [], refresh, gotoLab, maxStrength = 1.5, selectedId = $bindable(null) } = $props();
 
   let look = $derived(looks.find((l) => l.id === selectedId));
   let files = $state([]);
@@ -16,6 +16,18 @@
   let busy = $state(false);
   let error = $state("");
   let ratio = $state(1.25);
+
+  // Each look opens at its saved strength.
+  let shownId = null;
+  $effect(() => {
+    if (look && look.id !== shownId) { shownId = look.id; strength = look.strength ?? 1; }
+    if (!look) shownId = null;
+  });
+  let savedStrength = $derived(look?.strength ?? 1);
+  async function saveStrength() {
+    await api.patch(`/api/looks/${look.id}`, { strength: +strength });
+    refresh();
+  }
 
   let file = $derived(files[cur]);
   let seq = 0, timer;
@@ -160,7 +172,14 @@
         </div>
       </div>
       <div class="panel-section">
-        <Slider label="Strength" bind:value={strength} format={pct} />
+        <Slider label="Strength" bind:value={strength} min={0} max={maxStrength} step={0.01}
+                mark={1} markLabel="Your edit" format={pct} />
+        {#if Math.abs(strength - savedStrength) > 0.005}
+          <div class="muted tiny strength-row">
+            Saved at {pct(savedStrength)}
+            <button class="link" onclick={saveStrength}>Make {pct(strength)} the default</button>
+          </div>
+        {/if}
         <label class="check"><input type="checkbox" bind:checked={useGrain} /> Grain
           <span class="muted tiny">{Math.round(look.grain.strength * 1000) / 10}</span></label>
         <label class="check"><input type="checkbox" bind:checked={useVig} /> Vignette
@@ -237,6 +256,7 @@
   .danger { color: var(--bad); }
   .check { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 13px; cursor: pointer; }
   .check input { accent-color: var(--ink); width: 16px; height: 16px; }
+  .strength-row { margin: 8px 0 4px; }
   .link { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0 0 0 6px; font-size: 13px; }
   .progress { height: 6px; border-radius: 6px; background: var(--line); overflow: hidden; margin-bottom: 8px; }
   .progress i { display: block; height: 100%; background: var(--accent); transition: width .3s; }

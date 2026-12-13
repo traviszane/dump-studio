@@ -8,7 +8,7 @@ from PIL import Image
 
 from ..media import io as mio
 from ..media.video import apply_look_video
-from .fit import render
+from .fit import clamp_strength, render
 from .store import Look
 
 
@@ -49,6 +49,7 @@ def apply_photo(src: Path, dst: Path, look: Look, strength: float = 1.0,
 def apply_file(src: Path, out_dir: Path, look: Look, strength: float = 1.0,
                grain: bool = True, vignette: bool = True, progress=None) -> Path:
     dst = output_name(src, out_dir, look)
+    strength = clamp_strength(strength)
     if mio.is_video(src):
         return apply_look_video(src, dst, look.lut, strength,
                                 look.grain if grain else None,

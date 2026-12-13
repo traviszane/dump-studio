@@ -172,6 +172,7 @@ def lab_tryon_image(did: str, k: int, kind: str, strength: float = 1.0,
 
 class SaveLook(BaseModel):
     name: str
+    strength: float = 1.0
     grain: dict | None = None
     vignette: dict | None = None
 
@@ -183,7 +184,7 @@ def lab_save(did: str, body: SaveLook) -> dict:
     v = effects.Vignette(**body.vignette) if body.vignette else d.vignette
     thumb = d.thumb_src if d.thumb_src is not None else (d.edits[0] if d.edits else None)
     look = store.save(body.name, d.lut, g, v, d.approximate, d.summary()["delta_e"],
-                      len(d.pairs), thumb)
+                      len(d.pairs), thumb, body.strength)
     return look.meta()
 
 
@@ -219,6 +220,7 @@ def look_cube(look_id: str):
 
 class PatchLook(BaseModel):
     name: str | None = None
+    strength: float | None = None
     grain: dict | None = None
     vignette: dict | None = None
 
@@ -271,13 +273,14 @@ def thumb(path: str, size: int = 480):
 
 
 @app.get("/api/preview")
-def preview(path: str, look: str, strength: float = 1.0, size: int = 900):
+def preview(path: str, look: str, strength: float | None = None, size: int = 900):
     """A photo (or video's first frame) with a saved look applied, for the apply screen."""
     if not library.is_allowed(path):
         raise HTTPException(403, "Not a file you picked")
     lk = _look(look)
     img = mio.load_image(library.thumb(path, min(size, 1600)))
-    return _jpeg(fit.render(img, lk.lut, lk.grain, lk.vignette, strength))
+    s = lk.strength if strength is None else strength
+    return _jpeg(fit.render(img, lk.lut, lk.grain, lk.vignette, s))
 
 
 class ApplyBody(BaseModel):
@@ -338,7 +341,8 @@ def reveal(body: RevealBody) -> dict:
 @app.get("/api/health")
 def health() -> dict:
     return {"ok": True, "home": str(config.home()),
-            "ffmpeg": shutil.which("ffmpeg") is not None}
+            "ffmpeg": shutil.which("ffmpeg") is not None,
+            "max_strength": config.load()["look"]["max_strength"]}
 
 
 if STATIC.exists():

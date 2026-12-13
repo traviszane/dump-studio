@@ -4,7 +4,7 @@
   import Slider from "../lib/Slider.svelte";
   import { api, qs, preload } from "../lib/api.js";
 
-  let { onsaved } = $props();
+  let { onsaved, maxStrength = 1.5 } = $props();
 
   let mode = $state("pairs"); // pairs | edited
   let pairs = $state([{ original: null, edited: null }]);
@@ -87,6 +87,7 @@
     try {
       saved = await api.post(`/api/lab/${draft.id}/save`, {
         name: name || "Untitled look",
+        strength: +p.strength,
         grain: { strength: +p.g_strength, size: +p.g_size },
         vignette: { strength: +p.v_strength, radius: +p.v_radius },
       });
@@ -218,7 +219,9 @@
         {:else}
           <Dropzone label="Try on another photo" multiple={false} onfiles={tryOn} />
         {/if}
-        <Slider label="Strength" bind:value={p.strength} format={(v) => `${Math.round(v * 100)}%`} />
+        <Slider label="Strength" bind:value={p.strength} min={0} max={maxStrength} step={0.01}
+                mark={1} markLabel="Your edit" format={(v) => `${Math.round(v * 100)}%`}
+                hint="100% matches your VSCO edit. Lower tones it down, higher pushes it further. Saved with the look." />
       </div>
 
       <div class="panel-section">
