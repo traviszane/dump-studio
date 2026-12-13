@@ -49,3 +49,6 @@ web/dist/
 
 # Agent-local settings (shared skills in .agents/ are committed)
 .claude/settings.local.json
+
+# Built browser page (may embed a personal look)
+browser/dist/
