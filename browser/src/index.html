@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dump Studio</title>
-<meta name="claude:search" content="Dump Studio is a photo look editor that learns a color grade from before-and-after pairs and applies it to new photos. You drop original and edited photos to learn a look, then adjust its strength with a slider and download the results. A Carousel tab turns a batch of photos into Instagram carousel slides, grouping them into moments, picking layouts like mosaic, grid, polaroid and film strip, and exporting numbered slides. It has a dark darkroom-style interface with a large photo preview, a looks list and a strength slider. Similar to a LUT maker or a VSCO-style filter app.">
+<meta name="claude:search" content="Dump Studio is a photo look editor that learns a color grade from before-and-after pairs and applies it to new photos. You drop original and edited photos to learn a look, then adjust its strength with a slider and download the results. A Carousel tab turns a batch of photos and videos into Instagram carousel slides, grouping them into moments, picking the best part of each video, laying them out as mosaic, grid, polaroid or film strip, and exporting numbered JPG and MP4 slides. It has a dark darkroom-style interface with a large photo preview, a looks list and a strength slider. Similar to a LUT maker or a VSCO-style filter app.">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&display=swap">
@@ -73,13 +73,14 @@
       <div id="dumpEmpty" class="dump-empty">
         <div class="fan" aria-hidden="true"><i></i><i></i><i></i></div>
         <h1>Your camera roll, as a carousel</h1>
-        <p>Drop in a whole batch of photos. I sort them by when they were taken, keep shots from the same moment together, and lay them out as up to 20 collage slides for Instagram.</p>
-        <label class="primary btn-label">Pick photos<input id="dPick" type="file" accept="image/*" multiple hidden></label>
-        <p class="muted small">or drop them anywhere here. They stay on this device. Video comes in the next version.</p>
+        <p>Drop in a whole batch of photos and videos. I sort them by when they were taken, keep shots from the same moment together, pick the best part of each video, and lay them out as up to 20 collage slides for Instagram.</p>
+        <label class="primary btn-label">Pick photos and videos<input id="dPick" type="file" accept="image/*,video/*" multiple hidden></label>
+        <p class="muted small">or drop them anywhere here. They stay on this device.</p>
       </div>
       <div id="dumpStage" hidden>
         <div class="dump-bar">
           <span id="slideNo" class="slide-no"></span>
+          <button id="dPlay" class="ghost sm" hidden>Play</button>
           <button id="lockSlide" class="ghost sm" aria-pressed="false">Lock slide</button>
           <span class="grow"></span>
           <button id="dUndo" class="ghost sm" title="Undo (Cmd+Z)">Undo</button>
@@ -91,7 +92,7 @@
           <div id="car" class="car" tabindex="0" aria-label="Carousel preview. Use the arrow keys to move between slides."></div>
           <button id="dNext" class="nav" aria-label="Next slide">&#8250;</button>
         </div>
-        <p id="dHint" class="muted small hint">Tap a photo to swap it, move it, make it the big one or change what's in frame. Drag a photo onto a slide below to move it there.</p>
+        <p id="dHint" class="muted small hint">Tap a photo or video to swap it, move it, make it the big one or change what's in frame. Drag one onto a slide below to move it there.</p>
         <div id="tool" class="tool" hidden>
           <span id="tName" class="t-name"></span>
           <button id="tSwap" class="ghost sm" aria-pressed="false">Swap</button>
@@ -103,11 +104,11 @@
           <button id="tReset" class="ghost sm">Reset crop</button>
           <button id="tRemove" class="ghost sm danger">Remove</button>
           <button id="tDone" class="link small">Done</button>
-          <p class="muted small t-tip">Drag the photo to change what's in frame.</p>
+          <p class="muted small t-tip">Drag it to change what's in frame.</p>
         </div>
         <div class="sstrip-wrap">
           <div id="sStrip" class="sstrip" aria-label="Slides"></div>
-          <label class="add sadd">+ Add photos<input id="dPickMore" type="file" accept="image/*" multiple hidden></label>
+          <label class="add sadd">+ Add more<input id="dPickMore" type="file" accept="image/*,video/*" multiple hidden></label>
         </div>
         <p id="dumpMsg" class="msg" aria-live="polite"></p>
       </div>
@@ -134,6 +135,11 @@
         <label>Background<select id="dBg"><option value="auto">From the photos, light</option><option value="autodark">From the photos, dark</option><option value="solid">One color</option><option value="palette">My palette</option></select></label>
         <div id="dColorRow" class="colors" hidden><input id="dColor" type="color" aria-label="Background color"></div>
         <div id="dPalRow" class="colors" hidden><input class="pal" type="color" aria-label="Palette color 1"><input class="pal" type="color" aria-label="Palette color 2"><input class="pal" type="color" aria-label="Palette color 3"></div>
+      </div>
+      <div class="field" id="dClipRow" hidden>
+        <div class="row"><label for="dClip">Video clips up to</label><output id="dClipOut">10 s</output></div>
+        <input id="dClip" type="range" min="2" max="60" step="1" value="10">
+        <p class="muted small">Each video uses its best part. Videos on one slide play for the same length.</p>
       </div>
       <label class="check"><input id="dCaption" type="checkbox"> Show the date on each slide</label>
       <div class="field">

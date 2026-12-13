@@ -50,8 +50,9 @@ const MATRIX = [0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000].map((v) =>
 
 /**
  * Write an MP4 from H.264 samples (length-prefixed NAL units, as VideoEncoder makes with
- * avc: {format: "avc"}). avcC is the decoder description. Every sample is one frame;
- * duration is in `timescale` units. Tagged BT.709 so players show the colors as drawn.
+ * avc: {format: "avc"}). avcC is the decoder description. Every sample is one frame in decode
+ * order; duration (and offset, display time minus decode time, if frames were reordered) is in
+ * `timescale` units. Tagged BT.709 so players show the colors as drawn.
  */
 function muxMp4({ width, height, timescale = 30000, avcC, samples }) {
   const n = samples.length, total = samples.reduce((s, x) => s + x.duration, 0);
@@ -69,6 +70,13 @@ function muxMp4({ width, height, timescale = 30000, avcC, samples }) {
   const runs = [];
   for (const s of samples) { const r = runs[runs.length - 1]; if (r && r[1] === s.duration) r[0]++; else runs.push([1, s.duration]); }
   const stts = full("stts", 0, 0, bytes([[32, runs.length], ...runs.flatMap(([c, d]) => [[32, c], [32, d]])]));
+  const offs = samples.map((x) => Math.max(0, Math.round(x.offset || 0)));
+  let ctts = null;
+  if (offs.some((o) => o)) {
+    const cr = [];
+    for (const o of offs) { const r = cr[cr.length - 1]; if (r && r[1] === o) r[0]++; else cr.push([1, o]); }
+    ctts = full("ctts", 0, 0, bytes([[32, cr.length], ...cr.flatMap(([c, o]) => [[32, c], [32, o]])]));
+  }
   const keys = [];
   samples.forEach((s, i) => { if (s.key) keys.push(i + 1); });
   const stss = keys.length === n ? null : full("stss", 0, 0, bytes([[32, keys.length], ...keys.map((k) => [32, k])]));
@@ -77,7 +85,7 @@ function muxMp4({ width, height, timescale = 30000, avcC, samples }) {
   const ftyp = box("ftyp", ascii("isom"), bytes([[32, 0x200]]), ascii("isomiso2avc1mp41"));
   const build = (offset) => {
     const stco = full("stco", 0, 0, bytes([[32, 1], [32, offset]]));
-    const stbl = box("stbl", ...[stsd, stts, stss, stsc, stsz, stco].filter(Boolean));
+    const stbl = box("stbl", ...[stsd, stts, ctts, stss, stsc, stsz, stco].filter(Boolean));
     return box("moov", mvhd, box("trak", tkhd, box("mdia", mdhd, hdlr, box("minf", vmhd, dinf, stbl))));
   };
   const moovLen = build(0).length, offset = ftyp.length + moovLen + 8;

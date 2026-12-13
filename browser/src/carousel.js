@@ -1,14 +1,14 @@
 {
 // Carousel maker (Dump Builder), photos only. Uses DumpBuilder (dump.js) for the math and
 // window.DumpApp (app.js) for looks, rendering and saving. Photos never leave the browser.
-const B = self.DumpBuilder, A = window.DumpApp;
+const B = self.DumpBuilder, A = window.DumpApp, M = self.Mp4;
 const $ = (s) => document.querySelector(s);
 const el = A.el;
 const RATIOS = { "4:5": [1080, 1350], "3:4": [1080, 1440] };
 const PREVIEW_W = 720, THUMB_W = 96;
 const MAX_ITEMS = B.DUMP.maxSlides * B.DUMP.maxPerSlide;
 const VIDEO = /\.(mov|mp4|m4v|webm|avi|3gp)$/i;
-const DEFAULTS = { ratio: "4:5", slides: 0, order: "time", style: "mosaic", gutter: 14, margin: 40, radius: 12, bg: "auto", color: "#f4f1ec", palette: ["#f4f1ec", "#e8d9c8", "#d9e4dc"], caption: false, lookId: null, strength: 1 };
+const DEFAULTS = { ratio: "4:5", slides: 0, order: "time", style: "mosaic", gutter: 14, margin: 40, radius: 12, bg: "auto", color: "#f4f1ec", palette: ["#f4f1ec", "#e8d9c8", "#d9e4dc"], caption: false, lookId: null, strength: 1, clip: 10 };
 const KEY = "dump-studio:carousel";
 
 let set = { ...DEFAULTS };
@@ -17,7 +17,7 @@ const saveSet = () => { try { localStorage.setItem(KEY, JSON.stringify(set)); } 
 
 const C = {
   all: new Map(), items: [], slides: [], pinned: {}, focus: {}, zoom: {}, hero: {}, seed: 0,
-  sel: null, swap: false, cur: 0, busy: false, looked: new Map(), lookKey: "", layouts: new Map(), crops: new Map(),
+  sel: null, swap: false, cur: 0, busy: false, play: null, looked: new Map(), lookKey: "", layouts: new Map(), crops: new Map(),
 };
 const hist = [], fut = [];
 const item = (id) => C.all.get(id);
@@ -30,11 +30,12 @@ function snap() {
 function restore(s) {
   const o = JSON.parse(s);
   C.items = o.items.map(item).filter(Boolean); C.slides = o.slides; C.pinned = o.pinned; C.focus = o.focus; C.zoom = o.zoom; C.hero = o.hero; C.seed = o.seed;
-  const lookChanged = o.set.lookId !== set.lookId || o.set.strength !== set.strength;
-  set = o.set; saveSet(); syncControls(); C.sel = null; C.swap = false;
+  const lookChanged = o.set.lookId !== set.lookId || o.set.strength !== set.strength, clipChanged = o.set.clip !== set.clip;
+  set = o.set;
+  if (clipChanged) { for (const it of C.all.values()) if (it.video) setClip(it); C.crops.clear(); } saveSet(); syncControls(); C.sel = null; C.swap = false;
   if (lookChanged) applyLook(); else renderAll();
 }
-function remember() { hist.push(snap()); if (hist.length > 100) hist.shift(); fut.length = 0; updateUndo(); }
+function remember() { stopPlay(); hist.push(snap()); if (hist.length > 100) hist.shift(); fut.length = 0; updateUndo(); }
 function undo() { if (!hist.length || C.busy) return; fut.push(snap()); restore(hist.pop()); updateUndo(); }
 function redo() { if (!fut.length || C.busy) return; hist.push(snap()); restore(fut.pop()); updateUndo(); }
 function updateUndo() { $("#dUndo").disabled = !hist.length; $("#dRedo").disabled = !fut.length; }
@@ -55,32 +56,143 @@ async function findFaces(cv) {
   } catch { return []; }
 }
 
+// ---------- videos ----------
+const vidBox = document.createElement("div");
+vidBox.setAttribute("aria-hidden", "true");
+vidBox.style.cssText = "position:fixed;left:0;top:0;width:2px;height:2px;overflow:hidden;opacity:0.01;pointer-events:none;z-index:-1";
+document.body.append(vidBox);
+
+/** Open a video file muted, ready to seek and draw. Resolves {v, url, w, h, dur}. */
+function openVideo(file) {
+  return new Promise((resolve, reject) => {
+    const v = document.createElement("video"), url = URL.createObjectURL(file);
+    v.muted = true; v.playsInline = true; v.preload = "auto";
+    v.setAttribute("muted", ""); v.setAttribute("playsinline", "");
+    let done = false;
+    const fail = () => {
+      if (done) return; done = true; clearTimeout(timer);
+      v.removeAttribute("src"); try { v.load(); } catch { /* gone */ } v.remove(); URL.revokeObjectURL(url);
+      reject(new Error(`Couldn't open ${file.name}.`));
+    };
+    const timer = setTimeout(fail, 20000);
+    v.onerror = fail;
+    v.onloadedmetadata = () => { const p = v.play(); if (p && p.then) p.then(() => v.pause()).catch(() => {}); };
+    v.onloadeddata = () => {
+      if (done) return;
+      if (!v.videoWidth || !v.videoHeight || !Number.isFinite(v.duration) || v.duration <= 0) return fail();
+      done = true; clearTimeout(timer); v.pause();
+      resolve({ v, url, w: v.videoWidth, h: v.videoHeight, dur: v.duration });
+    };
+    vidBox.append(v); v.src = url;
+  });
+}
+function closeVideo(o) {
+  if (!o) return;
+  try { o.v.pause(); o.v.removeAttribute("src"); o.v.load(); } catch { /* gone */ }
+  o.v.remove(); URL.revokeObjectURL(o.url);
+}
+function seekTo(v, t) {
+  return new Promise((res) => {
+    t = Math.max(0, Math.min(t, (v.duration || t + 1) - 0.02));
+    if (Math.abs(v.currentTime - t) < 0.002 && v.readyState >= 2) return res();
+    let ok = false;
+    const fin = () => { if (ok) return; ok = true; clearTimeout(timer); v.removeEventListener("seeked", fin); res(); };
+    const timer = setTimeout(fin, 4000);
+    v.addEventListener("seeked", fin);
+    v.currentTime = t;
+  });
+}
+/** Play forward until the video reaches `target` seconds, then pause on that frame. */
+async function advance(v, target) {
+  target = Math.min(target, v.duration - 0.02);
+  if (v.currentTime >= target - 0.002) return;
+  if (target - v.currentTime > 0.6) return seekTo(v, target);
+  try { await v.play(); } catch { return seekTo(v, target); }
+  await new Promise((res) => {
+    const start = performance.now();
+    const chk = () => {
+      if (v.currentTime >= target - 0.002 || v.ended || v.paused || performance.now() - start > 2000) res();
+      else setTimeout(chk, 6);
+    };
+    chk();
+  });
+  v.pause();
+}
+
+function setClip(it) {
+  it.clip = B.bestStretch(it.samples, it.vscores, it.dur, Math.min(set.clip, B.DUMP.maxVideoSeconds));
+  it.path = B.subjectPath(it.samples, it.clip.start, it.clip.len);
+}
+
+async function readVideo(f) {
+  const o = await openVideo(f);
+  try {
+    let time = null;
+    try { time = await M.movieTime(async (off, n) => new Uint8Array(await f.slice(off, off + n).arrayBuffer()), f.size); } catch { /* no date */ }
+    const [sw, sh] = A.fitSize(o.w, o.h, 160), sc = A.canvas(sw, sh), sg = A.ctx2d(sc);
+    const samples = [];
+    let prev = null;
+    for (const t of B.sampleTimes(o.dur)) {
+      await seekTo(o.v, t);
+      sg.drawImage(o.v, 0, 0, sw, sh);
+      const px = sg.getImageData(0, 0, sw, sh).data, faces = await findFaces(sc);
+      const a = B.analyze(px, sw, sh, faces), tg = B.tinyGray(px, sw, sh);
+      samples.push({ t, a: { sharpness: a.sharpness, exposure: a.exposure, subject: a.subject, faces: a.faces, sal: a.sal }, change: prev ? B.frameChange(prev, tg) : null });
+      prev = tg;
+    }
+    if (samples.length > 1) samples[0].change = samples[1].change;
+    const vscores = B.scoreVideoSamples(samples);
+    let bi = 0; vscores.forEach((v, i) => { if (v > vscores[bi]) bi = i; });
+    const it = { id: "v" + Math.random().toString(36).slice(2, 10), name: f.name, file: f, w: o.w, h: o.h, time: time ?? (f.lastModified || null), exif: time != null, video: true, dur: o.dur, samples, vscores, posterT: samples[bi].t, score: 0 };
+    setClip(it);
+    await seekTo(o.v, it.posterT);
+    const [pw, ph] = A.fitSize(o.w, o.h, B.DUMP.proxyLongEdge), proxy = A.canvas(pw, ph), g = A.ctx2d(proxy);
+    g.imageSmoothingQuality = "high"; g.drawImage(o.v, 0, 0, pw, ph);
+    it.proxy = proxy;
+    it.a = B.analyze(g.getImageData(0, 0, pw, ph).data, pw, ph, await findFaces(proxy));
+    it.a.w = o.w; it.a.h = o.h;
+    return it;
+  } finally { closeVideo(o); }
+}
+
+async function readPhoto(f) {
+  let time = null;
+  try { time = B.exifDate(await f.slice(0, 1 << 20).arrayBuffer()); } catch { /* no date */ }
+  const im = await A.loadImage(f);
+  const [pw, ph] = A.fitSize(im.w, im.h, B.DUMP.proxyLongEdge);
+  const proxy = A.canvas(pw, ph), g = A.ctx2d(proxy);
+  g.imageSmoothingQuality = "high"; g.drawImage(im.im, 0, 0, pw, ph);
+  URL.revokeObjectURL(im.url);
+  const faces = await findFaces(proxy);
+  const a = B.analyze(g.getImageData(0, 0, pw, ph).data, pw, ph, faces);
+  a.w = im.w; a.h = im.h;
+  return { id: "d" + Math.random().toString(36).slice(2, 10), name: f.name, file: f, w: im.w, h: im.h, time: time ?? (f.lastModified || null), exif: time != null, proxy, a, video: false, score: 0 };
+}
+
+const isVideoFile = (f) => (f.type || "").startsWith("video/") || VIDEO.test(f.name);
+const isPhotoFile = (f) => (f.type || "").startsWith("image/") || /\.(jpe?g|png|heic|heif|webp|gif|avif)$/i.test(f.name);
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+function countText(items) {
+  const v = items.filter((it) => it.video).length, p = items.length - v;
+  return [p ? plural(p, "photo") : "", v ? plural(v, "video") : ""].filter(Boolean).join(", ");
+}
+
 async function addFiles(list) {
   if (C.busy) return;
-  const files = [...list];
-  const videos = files.filter((f) => (f.type || "").startsWith("video/") || VIDEO.test(f.name));
-  const photos = files.filter((f) => !videos.includes(f) && ((f.type || "").startsWith("image/") || /\.(jpe?g|png|heic|heif|webp|gif|avif)$/i.test(f.name)));
-  if (!photos.length) { msg(videos.length ? "Videos aren't in the carousel maker yet. Photos work now, and video comes next." : "Those don't look like photos.", !!videos.length); return; }
+  stopPlay();
+  const files = [...list].filter((f) => isVideoFile(f) || isPhotoFile(f));
+  if (!files.length) { msg("Those don't look like photos or videos.", true); return; }
   C.busy = true; updateButtons();
-  const failed = [];
+  const failed = [], badVideo = [];
   try {
-    for (let i = 0; i < photos.length; i++) {
-      msg(`Reading photo ${i + 1} of ${photos.length}…`);
-      const f = photos[i];
-      let time = null;
-      try { time = B.exifDate(await f.slice(0, 1 << 20).arrayBuffer()); } catch { /* no date */ }
-      let im;
-      try { im = await A.loadImage(f); } catch { failed.push(f.name); continue; }
-      const [pw, ph] = A.fitSize(im.w, im.h, B.DUMP.proxyLongEdge);
-      const proxy = A.canvas(pw, ph), g = A.ctx2d(proxy);
-      g.imageSmoothingQuality = "high"; g.drawImage(im.im, 0, 0, pw, ph);
-      URL.revokeObjectURL(im.url);
-      const faces = await findFaces(proxy);
-      const a = B.analyze(g.getImageData(0, 0, pw, ph).data, pw, ph, faces);
-      a.w = im.w; a.h = im.h;
-      const it = { id: "d" + Math.random().toString(36).slice(2, 10), name: f.name, file: f, w: im.w, h: im.h, time: time ?? (f.lastModified || null), exif: time != null, proxy, a, video: false, score: 0 };
+    let first = true;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i], vid = isVideoFile(f);
+      msg(`Reading ${vid ? "video" : "photo"} ${i + 1} of ${files.length}${vid ? ", finding its best part" : ""}…`);
+      let it;
+      try { it = vid ? await readVideo(f) : await readPhoto(f); } catch { (vid ? badVideo : failed).push(f.name); continue; }
       C.all.set(it.id, it);
-      if (i === 0) remember();
+      if (first) { remember(); first = false; }
       C.items.push(it);
       if (i % 4 === 3) await tick();
     }
@@ -90,14 +202,14 @@ async function addFiles(list) {
       const keep = new Set(B.trimToFit(C.items, MAX_ITEMS));
       const dropped = C.items.length - keep.size;
       C.items = C.items.filter((it) => keep.has(it.id));
-      failed.push(`${dropped} extra photo${dropped > 1 ? "s" : ""} (20 slides hold ${MAX_ITEMS}; I left out the closest repeats)`);
+      failed.push(`${dropped} extra item${dropped > 1 ? "s" : ""} (20 slides hold ${MAX_ITEMS}; I left out the closest repeats)`);
     }
     regenerate();
     await applyLook(true);
     const notes = [];
-    if (videos.length) notes.push(`${videos.length} video${videos.length > 1 ? "s" : ""} left out, since video comes in the next version`);
     if (failed.length) notes.push(`couldn't open ${failed.length > 3 ? failed.length + " files" : failed.join(", ")}${failed.some((n) => /hei[cf]$/i.test(n)) ? " (this browser can't read HEIC; Safari can)" : ""}`);
-    msg(notes.map((t) => t[0].toUpperCase() + t.slice(1) + ".").join(" "), !!failed.length);
+    if (badVideo.length) notes.push(`couldn't play ${badVideo.length > 3 ? badVideo.length + " videos" : badVideo.join(", ")} in this browser (Safari, or Chrome on a Mac, plays iPhone video)`);
+    msg(notes.map((t) => t[0].toUpperCase() + t.slice(1) + ".").join(" "), !!notes.length);
   } finally { C.busy = false; updateButtons(); }
 }
 
@@ -140,8 +252,15 @@ function layoutFor(i) {
   return L;
 }
 
-function cropFor(it, cell) {
-  const ar = cell.w / cell.h, f = C.focus[it.id] || null, z = C.zoom[it.id] || 1;
+/** Where a crop is centered: your own focus, or for a video the subject at time t of its clip. */
+function focusFor(it, t) {
+  if (C.focus[it.id]) return C.focus[it.id];
+  if (it.video) return B.pathAt(it.path, t == null ? it.posterT - it.clip.start : t);
+  return null;
+}
+function cropFor(it, cell, t) {
+  const ar = cell.w / cell.h, f = focusFor(it, t), z = C.zoom[it.id] || 1;
+  if (t != null) return B.smartCrop(it.a, ar, f, z);
   const key = `${it.id}|${ar.toFixed(3)}|${f ? f.x.toFixed(4) + "," + f.y.toFixed(4) : ""}|${z}`;
   let c = C.crops.get(key);
   if (!c) { c = B.smartCrop(it.a, ar, f, z); if (C.crops.size > 2000) C.crops.clear(); C.crops.set(key, c); }
@@ -154,6 +273,9 @@ function background(i) {
   if (set.bg === "palette") return set.palette[i % set.palette.length];
   return B.slideBackground(s.ids.map((id) => item(id).a), "auto", set.bg === "autodark");
 }
+const slideVideos = (i) => C.slides[i].ids.map(item).filter((it) => it && it.video);
+const slideLen = (i) => B.slideClipLength(slideVideos(i).map((it) => it.clip));
+const secs = (t) => (t >= 9.95 ? String(Math.round(t)) : t.toFixed(1).replace(/\.0$/, "")) + " s";
 const isDark = (hexc) => { const v = parseInt(hexc.slice(1), 16), r = v >> 16, g = (v >> 8) & 255, b = v & 255; return 0.299 * r + 0.587 * g + 0.114 * b < 128; };
 
 // ---------- painting ----------
@@ -236,12 +358,34 @@ function outline(g, i, k) {
   g.restore();
 }
 
+/** A small "play, 8 s" tag on each video in the preview (never in the download). */
+function badges(g, i, k) {
+  const L = layoutFor(i), s = C.slides[i], len = slideLen(i);
+  g.save(); g.setTransform(k, 0, 0, k, 0, 0);
+  for (const cell of L.cells) {
+    const it = item(s.ids[cell.i]);
+    if (!it || !it.video) continue;
+    g.save();
+    if (cell.rot) { g.translate(cell.cx, cell.cy); g.rotate(cell.rot); g.translate(-cell.cx, -cell.cy); }
+    const fs = Math.max(22, Math.min(34, cell.w * 0.09)), text = secs(len);
+    g.font = `600 ${fs}px Figtree, system-ui, sans-serif`;
+    const tw = g.measureText(text).width, h = fs * 1.6, w = tw + fs * 2.1, x = cell.x + fs * 0.6, y = cell.y + fs * 0.6;
+    g.fillStyle = "rgba(0,0,0,.55)"; rr(g, x, y, w, h, h / 2); g.fill();
+    g.fillStyle = "#fff"; g.beginPath(); g.moveTo(x + fs * 0.6, y + h * 0.28); g.lineTo(x + fs * 0.6, y + h * 0.72); g.lineTo(x + fs * 1.25, y + h * 0.5); g.closePath(); g.fill();
+    g.textBaseline = "middle"; g.fillText(text, x + fs * 1.55, y + h * 0.53);
+    g.restore();
+  }
+  g.restore();
+}
+
 function drawPreview(i) {
   const wrap = $("#car").children[i];
   if (!wrap) return;
+  if (C.play && C.play.slide === i) return;
   const cv = wrap.querySelector("canvas"), g = cv.getContext("2d");
   const [W] = size(), k = cv.width / W;
   paintSlide(g, i, k, previewSrc);
+  badges(g, i, k);
   outline(g, i, k);
   const th = $("#sStrip").children[i];
   if (th) {
@@ -309,7 +453,11 @@ $("#car").addEventListener("keydown", (e) => {
 function updateBar() {
   if (!C.slides.length) return;
   const s = C.slides[C.cur];
-  $("#slideNo").textContent = `Slide ${C.cur + 1} of ${C.slides.length} · ${s.ids.length} photo${s.ids.length > 1 ? "s" : ""}`;
+  const len = slideLen(C.cur);
+  $("#slideNo").textContent = `Slide ${C.cur + 1} of ${C.slides.length} · ${countText(s.ids.map(item))}${len ? " · " + secs(len) : ""}`;
+  $("#dPlay").hidden = !len;
+  $("#dPlay").textContent = C.play && C.play.slide === C.cur ? "Pause" : "Play";
+  if (C.play && C.play.slide !== C.cur) stopPlay();
   $("#lockSlide").textContent = s.locked ? "Unlock slide" : "Lock slide";
   $("#lockSlide").setAttribute("aria-pressed", s.locked ? "true" : "false");
   $("#dPrev").disabled = C.cur === 0; $("#dNext").disabled = C.cur >= C.slides.length - 1;
@@ -347,7 +495,7 @@ function swapItems(a, b) {
 function moveItem(id, to) {
   const p = where(id);
   if (!p || to < 0 || to >= C.slides.length || to === p[0]) return;
-  if (C.slides[to].ids.length >= B.DUMP.maxPerSlide) { msg(`Slide ${to + 1} is full (${B.DUMP.maxPerSlide} photos at most).`); return; }
+  if (C.slides[to].ids.length >= B.DUMP.maxPerSlide) { msg(`Slide ${to + 1} is full (it holds ${B.DUMP.maxPerSlide} at most).`); return; }
   remember();
   C.slides[p[0]].ids.splice(p[1], 1);
   const t = C.slides[to].ids; t.push(id);
@@ -497,37 +645,188 @@ function fillLooks() {
   $("#dStrengthRow").hidden = !set.lookId;
 }
 
+// ---------- playing a slide ----------
+async function startPlay(i) {
+  stopPlay();
+  const vids = slideVideos(i);
+  if (!vids.length || C.busy) return;
+  const P = { slide: i, open: new Map(), raf: 0, t0: 0 };
+  C.play = P; updateBar();
+  try {
+    for (const it of vids) {
+      const o = await openVideo(it.file);
+      if (C.play !== P) { closeVideo(o); return; }
+      P.open.set(it.id, o);
+      await seekTo(o.v, it.clip.start);
+    }
+  } catch (e) { if (C.play === P) { stopPlay(); msg((e && e.message) || "Couldn't play this slide.", true); } return; }
+  if (C.play !== P) return;
+  const len = slideLen(i), cv = $("#car").children[i] && $("#car").children[i].querySelector("canvas");
+  if (!cv) { stopPlay(); return; }
+  const restart = () => { P.t0 = performance.now(); for (const [id, o] of P.open) { o.v.currentTime = item(id).clip.start; o.v.play().catch(() => {}); } };
+  restart();
+  if (curLook()) msg("Playing without your look so it stays smooth. The download has it.");
+  const frame = () => {
+    if (C.play !== P) return;
+    if ((performance.now() - P.t0) / 1000 >= len) restart();
+    const g = cv.getContext("2d"), [W] = size(), k = cv.width / W;
+    paintSlide(g, i, k, (cell, it) => {
+      const o = P.open.get(it.id);
+      if (!o) return previewSrc(cell, it);
+      const c = cropFor(it, cell, Math.max(0, o.v.currentTime - it.clip.start));
+      return { img: o.v, sx: c.x * o.w, sy: c.y * o.h, sw: c.w * o.w, sh: c.h * o.h };
+    });
+    outline(g, i, k);
+    P.raf = requestAnimationFrame(frame);
+  };
+  P.raf = requestAnimationFrame(frame);
+}
+function stopPlay() {
+  const P = C.play;
+  if (!P) return;
+  C.play = null; cancelAnimationFrame(P.raf);
+  for (const o of P.open.values()) closeVideo(o);
+  drawPreview(P.slide); updateBar();
+}
+$("#dPlay").onclick = () => { if (C.play && C.play.slide === C.cur) stopPlay(); else startPlay(C.cur); };
+
 // ---------- export ----------
+/** One cell at full size: the photo, or a video's poster frame, cropped and with the look. */
+async function stillCell(it, cell, look) {
+  const c = cropFor(it, cell), cw = Math.max(1, Math.round(cell.w)), ch = Math.max(1, Math.round(cell.h));
+  const tmp = A.canvas(cw, ch), g = A.ctx2d(tmp);
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+  if (it.video) {
+    const o = await openVideo(it.file);
+    try { await seekTo(o.v, it.posterT); g.drawImage(o.v, c.x * o.w, c.y * o.h, c.w * o.w, c.h * o.h, 0, 0, cw, ch); } finally { closeVideo(o); }
+  } else {
+    const im = await A.loadImage(it.file);
+    g.drawImage(im.im, c.x * im.w, c.y * im.h, c.w * im.w, c.h * im.h, 0, 0, cw, ch);
+    URL.revokeObjectURL(im.url);
+  }
+  if (look) g.putImageData(await A.renderImageData(g.getImageData(0, 0, cw, ch), look, set.strength), 0, 0);
+  return tmp;
+}
+
+const canEncode = () => typeof self.VideoEncoder === "function" && typeof self.VideoFrame === "function";
+
+/** An H.264 encoder that collects what it makes for muxMp4. Null if this browser can't. */
+async function makeEncoder(W, H, fps) {
+  if (!canEncode()) return null;
+  let config = null;
+  for (const codec of ["avc1.640028", "avc1.4d0028", "avc1.42e028"]) {
+    for (const extra of [{ latencyMode: "quality" }, {}]) {
+      const c = { codec, width: W, height: H, bitrate: 14e6, framerate: fps, avc: { format: "avc" }, ...extra };
+      try { const r = await VideoEncoder.isConfigSupported(c); if (r && r.supported) { config = c; break; } } catch { /* next */ }
+    }
+    if (config) break;
+  }
+  if (!config) return null;
+  const samples = [], step = 1e6 / fps;
+  let avcC = null, error = null;
+  const enc = new VideoEncoder({
+    output: (chunk, meta) => {
+      const d = meta && meta.decoderConfig && meta.decoderConfig.description;
+      if (d && !avcC) avcC = d instanceof ArrayBuffer ? new Uint8Array(d.slice(0)) : new Uint8Array(d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength));
+      const data = new Uint8Array(chunk.byteLength); chunk.copyTo(data);
+      samples.push({ data, duration: 1000, key: chunk.type === "key", ts: chunk.timestamp });
+    },
+    error: (e) => { error = e; },
+  });
+  enc.configure(config);
+  return {
+    async encode(frame, key) {
+      if (error) throw error;
+      while (enc.encodeQueueSize > 3) await new Promise((r) => setTimeout(r, 3));
+      enc.encode(frame, { keyFrame: key });
+    },
+    async finish() {
+      await enc.flush(); enc.close();
+      if (error) throw error;
+      if (!avcC) throw new Error("This browser's video encoder didn't describe its stream.");
+      // frames come in decode order; if the encoder reordered them, note each one's display offset
+      const t0 = Math.min(...samples.map((x) => x.ts));
+      const raw = samples.map((x, i) => Math.round(((x.ts - t0) / step - i) * 1000));
+      const lo = Math.min(0, ...raw);
+      samples.forEach((x, i) => { x.offset = raw[i] - lo; });
+      return { avcC, samples };
+    },
+  };
+}
+
+/** A slide with video as a looping MP4: every clip trimmed to the slide's length, 30 fps, no sound. */
+async function videoSlide(i, look, progress) {
+  const [W, H] = size(), fps = B.DUMP.fps, L = layoutFor(i), s = C.slides[i], len = slideLen(i), N = Math.max(1, Math.round(len * fps));
+  const enc = await makeEncoder(W, H, fps);
+  if (!enc) return null;
+  const still = new Map(), vids = [];
+  try {
+    for (const cell of L.cells) {
+      const it = item(s.ids[cell.i]);
+      if (!it.video) { still.set(cell, await stillCell(it, cell, look)); continue; }
+      const o = await openVideo(it.file), cw = Math.max(1, Math.round(cell.w)), ch = Math.max(1, Math.round(cell.h));
+      vids.push({ cell, it, o, cw, ch, tmp: A.canvas(cw, ch) });
+      await seekTo(o.v, it.clip.start);
+    }
+    const out = A.canvas(W, H), og = A.ctx2d(out), yuv = new Uint8Array((W * H * 3) / 2);
+    const cs = { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false };
+    for (let k = 0; k < N; k++) {
+      const t = k / fps;
+      await Promise.all(vids.map((x) => advance(x.o.v, x.it.clip.start + t)));
+      for (const x of vids) {
+        const c = cropFor(x.it, x.cell, t), g = A.ctx2d(x.tmp);
+        g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+        g.drawImage(x.o.v, c.x * x.o.w, c.y * x.o.h, c.w * x.o.w, c.h * x.o.h, 0, 0, x.cw, x.ch);
+        if (look) g.putImageData(await A.renderImageData(g.getImageData(0, 0, x.cw, x.ch), look, set.strength), 0, 0);
+      }
+      const vmap = new Map(vids.map((x) => [x.cell, x.tmp]));
+      paintSlide(og, i, 1, (cell) => { const t2 = still.get(cell) || vmap.get(cell); return { img: t2, sx: 0, sy: 0, sw: t2.width, sh: t2.height }; });
+      M.rgbaToI420(og.getImageData(0, 0, W, H).data, W, H, yuv);
+      const fr = new VideoFrame(yuv, { format: "I420", codedWidth: W, codedHeight: H, timestamp: Math.round((k * 1e6) / fps), duration: Math.round(1e6 / fps), colorSpace: cs });
+      try { await enc.encode(fr, k % (fps * 2) === 0); } finally { fr.close(); }
+      if (k % 6 === 0) progress(k / N);
+    }
+    const { avcC, samples } = await enc.finish();
+    out.width = out.height = 0;
+    return new Blob([M.muxMp4({ width: W, height: H, timescale: fps * 1000, avcC, samples })], { type: "video/mp4" });
+  } finally {
+    vids.forEach((x) => closeVideo(x.o));
+    still.forEach((t) => { t.width = t.height = 0; });
+  }
+}
+
 async function exportSlides(mode) {
   if (!C.slides.length || C.busy) return;
+  stopPlay();
   C.busy = true; updateButtons();
-  const look = curLook(), [W, H] = size(), files = [];
+  const look = curLook(), [W, H] = size(), files = [], n = C.slides.length;
+  let videos = 0, stills = 0;
   try {
-    for (let i = 0; i < C.slides.length; i++) {
-      msg(`Making slide ${i + 1} of ${C.slides.length} at full size…`);
-      const L = layoutFor(i), s = C.slides[i], ready = new Map();
-      for (const cell of L.cells) {
-        const it = item(s.ids[cell.i]), c = cropFor(it, cell);
-        const cw = Math.max(1, Math.round(cell.w)), ch = Math.max(1, Math.round(cell.h));
-        const im = await A.loadImage(it.file);
-        const tmp = A.canvas(cw, ch), g = A.ctx2d(tmp);
-        g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
-        g.drawImage(im.im, c.x * im.w, c.y * im.h, c.w * im.w, c.h * im.h, 0, 0, cw, ch);
-        URL.revokeObjectURL(im.url);
-        if (look) g.putImageData(await A.renderImageData(g.getImageData(0, 0, cw, ch), look, set.strength), 0, 0);
-        ready.set(cell, tmp);
+    for (let i = 0; i < n; i++) {
+      const base = String(i + 1).padStart(2, "0");
+      let blob = null, name = base + ".jpg";
+      if (slideLen(i) > 0) {
+        msg(`Making slide ${i + 1} of ${n}, a ${secs(slideLen(i))} video… Keep this tab open.`);
+        blob = await videoSlide(i, look, (f) => msg(`Making slide ${i + 1} of ${n}, a ${secs(slideLen(i))} video (${Math.round(f * 100)}%)… Keep this tab open.`));
+        if (blob) { name = base + ".mp4"; videos++; } else stills++;
       }
-      const out = A.canvas(W, H), og = out.getContext("2d");
-      paintSlide(og, i, 1, (cell) => { const t = ready.get(cell); return { img: t, sx: 0, sy: 0, sw: t.width, sh: t.height }; });
-      const blob = await new Promise((res, rej) => out.toBlob((b) => (b ? res(b) : rej(new Error("Couldn't make the JPEG."))), "image/jpeg", 0.95));
-      out.width = out.height = 0; ready.forEach((t) => { t.width = t.height = 0; });
-      const name = String(i + 1).padStart(2, "0") + ".jpg";
-      if (mode === "share") files.push(new File([blob], name, { type: "image/jpeg" }));
+      if (!blob) {
+        if (!slideLen(i)) msg(`Making slide ${i + 1} of ${n} at full size…`);
+        const L = layoutFor(i), s = C.slides[i], ready = new Map();
+        for (const cell of L.cells) ready.set(cell, await stillCell(item(s.ids[cell.i]), cell, look));
+        const out = A.canvas(W, H), og = out.getContext("2d");
+        paintSlide(og, i, 1, (cell) => { const t = ready.get(cell); return { img: t, sx: 0, sy: 0, sw: t.width, sh: t.height }; });
+        blob = await new Promise((res, rej) => out.toBlob((b) => (b ? res(b) : rej(new Error("Couldn't make the JPEG."))), "image/jpeg", 0.95));
+        out.width = out.height = 0; ready.forEach((t) => { t.width = t.height = 0; });
+      }
+      if (mode === "share") files.push(new File([blob], name, { type: blob.type || "image/jpeg" }));
       else if (!(await A.saveFile(blob, name))) { msg("Download cancelled."); return; }
       await tick();
     }
     if (mode === "share") { msg(""); await navigator.share({ files }); }
-    msg(mode === "share" ? "" : `Downloaded ${C.slides.length} slide${C.slides.length > 1 ? "s" : ""}, named 01 to ${String(C.slides.length).padStart(2, "0")}. Post them in that order.`);
+    const what = videos ? ` (${plural(videos, "video")} as MP4)` : "";
+    const still = stills ? ` This browser can't make video files, so ${plural(stills, "video slide")} came out as still photos; Chrome, Edge or Safari 16.4 and newer make them as MP4.` : "";
+    msg((mode === "share" ? "" : `Downloaded ${plural(n, "slide")}${what}, named 01 to ${String(n).padStart(2, "0")}. Post them in that order.`) + still, !!stills);
   } catch (e) {
     if (e && e.name === "AbortError") msg(""); else msg((e && e.message) || "Something went wrong.", true);
   } finally { C.busy = false; updateButtons(); }
@@ -539,7 +838,8 @@ function updateButtons() {
   const sh = $("#dShare");
   sh.hidden = !(navigator.canShare && navigator.canShare({ files: [new File([new Blob()], "a.jpg", { type: "image/jpeg" })] }));
   sh.disabled = !has || C.busy;
-  $("#dCount").textContent = C.items.length ? `${C.items.length} photo${C.items.length > 1 ? "s" : ""}` : "";
+  $("#dCount").textContent = countText(C.items);
+  $("#dClipRow").hidden = !C.items.some((it) => it.video);
   $("#dClear").hidden = !C.items.length;
 }
 
@@ -557,6 +857,7 @@ function syncControls() {
   $("#dStrength").value = String(Math.round(set.strength * 100)); $("#dStrengthOut").textContent = Math.round(set.strength * 100) + "%";
   if ($("#dLook").options.length) $("#dLook").value = set.lookId || "";
   $("#dStrengthRow").hidden = !set.lookId;
+  $("#dClip").value = String(set.clip); $("#dClipOut").textContent = secs(set.clip);
 }
 
 function bindSetting(sel, key, { parse = (v) => v, regen = false, look = false, live = false } = {}) {
@@ -584,6 +885,12 @@ bindSetting("#dLook", "lookId", { look: true });
 document.querySelectorAll(".pal").forEach((n, k) => n.addEventListener("input", () => { set.palette[k] = n.value; saveSet(); renderAll(); }));
 $("#dSlides").addEventListener("input", (e) => { $("#dSlidesOut").textContent = e.target.value; });
 $("#dSlides").addEventListener("change", (e) => { remember(); set.slides = +e.target.value; saveSet(); regenerate(); syncControls(); });
+$("#dClip").addEventListener("input", (e) => { $("#dClipOut").textContent = secs(+e.target.value); });
+$("#dClip").addEventListener("change", (e) => {
+  remember(); set.clip = +e.target.value; saveSet();
+  for (const it of C.items) if (it.video) setClip(it);
+  C.crops.clear(); renderAll(); syncControls();
+});
 $("#dAuto").onclick = () => { remember(); set.slides = 0; saveSet(); regenerate(); syncControls(); };
 $("#dStrength").addEventListener("input", (e) => { $("#dStrengthOut").textContent = e.target.value + "%"; });
 $("#dStrength").addEventListener("change", (e) => { remember(); set.strength = +e.target.value / 100; saveSet(); applyLook(); });

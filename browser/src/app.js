@@ -246,7 +246,7 @@ if (window.claude && typeof window.claude.use === "function") window.claude.use(
 async function saveFile(blob, filename) {
   if (dl) {
     const ext = filename.split(".").pop().toLowerCase();
-    const name = ["jpg", "jpeg", "png", "txt"].includes(ext) ? filename : filename + ".txt";
+    const name = ["jpg", "jpeg", "png", "txt", "mp4"].includes(ext) ? filename : filename + ".txt";
     try { await dl.save({ filename: name, data: blob }); return true; }
     catch (e) { if (e && e.code === "declined") return false; throw new Error(e && e.message ? e.message : "Saving isn't available here."); }
   }
