@@ -18,18 +18,21 @@ Work on this project happens in several tools (Claude Code on the Mac, Claude Du
 cloud, Antigravity). GitHub `main` is the one shared copy of the code: pull before you start,
 push at every stopping point.
 
-- **Browser version** (`browser/`): Look Lab, private looks and the photo carousel maker, all in
-  the browser. Live at https://dump.traviszane.com. That site is served by the
-  `traviszane/traviszane.com` repo: `src/dump/app.html` there is a copy of
-  `python browser/build.py` (built WITHOUT `--preset`), so after changing `browser/`, rebuild,
-  copy it over, then `vite build && wrangler deploy` from that repo. See "Dump Studio" in its
-  AGENTS.md.
+- **Browser version** (`browser/`): Look Lab, the photo carousel maker, a public library of
+  looks and an About page, all in the browser. Live at https://dump.traviszane.com. That site is
+  served by the `traviszane/traviszane.com` repo: `src/dump/app.html` there is a copy of
+  `python browser/build.py --preset private/looks/travis-vsco.cube --preset-report
+  private/looks/travis-vsco.json --preset-name "Travis's look"`, so after changing `browser/`,
+  rebuild, copy it over, then `vite build && wrangler deploy` from that repo. See "Dump Studio"
+  in its AGENTS.md (library routes, limits, admin).
 - **The owner's VSCO look** was fitted from his 4 before/after pairs on 2026-12-13 (match
-  ΔE 0.74; grain 0.0044/0.3, vignette 0.03/0.16). It is private: never commit it here (this
-  repo is public). It lives in his account on dump.traviszane.com (password sign-in, R2
-  `dump/looks/`), in his private Claude preview of the app, and as `vsco-dump.cube` +
-  `your-vsco-look.json` in his Claude Duet project files. Don't ask him for the example photos
-  again; the look is done.
+  ΔE 0.72; grain 0.0043/0.3, vignette 0.03/0.16). He chose to make it public: it's built into
+  the page as the first look for every visitor. The `.cube` and report stay in `private/looks/`
+  (gitignored): never commit them as files here. Don't ask him for the example photos again;
+  the look is done.
+- **Visitors' looks** stay on their own device (IndexedDB) with "Export .cube". "Share to the
+  library" sends one look (never photos) to a queue the owner approves at
+  https://dump.traviszane.com/#admin (password sign-in; no tab or link to it).
 - **Mac app** (FastAPI + Svelte, below): Look Lab with the strength slider. Dump Builder in the
   Mac app is still a placeholder; the carousel maker is being built in the browser version
   first (photos done, video in progress on `feat/` branches).
@@ -61,7 +64,7 @@ Make a synthetic demo pair: `.venv/bin/python -m dump_studio.synth ~/Desktop/pai
 | `src/dump_studio/looks/` | Look Lab: `align`, `lut_fit`, `fit` (pipeline), `effects` (grain/vignette), `approx`, `cube`, `color`, `store`, `apply` |
 | `src/dump_studio/dump/` | Dump Builder (analysis, distribution, layouts, render, export) |
 | `src/dump_studio/synth.py` | Procedural test photo + known "VSCO-like" look (tests and demos) |
-| `browser/` | One-file web version: `core.js` (LUT fit, port of `looks/`), `dump.js` (carousel planning and layouts, Node-tested in `browser/tests/dump.test.js`), `mp4.js` (BT.709 frame conversion and MP4 writer for video slides, tested in `browser/tests/mp4.test.js`), `app.js` + `carousel.js` (UI); `build.py` makes `dist/index.html` |
+| `browser/` | One-file web version: `core.js` (LUT fit, port of `looks/`), `dump.js` (carousel planning and layouts, Node-tested in `browser/tests/dump.test.js`), `mp4.js` (BT.709 frame conversion and MP4 writer for video slides, tested in `browser/tests/mp4.test.js`), `app.js` + `carousel.js` (UI; `app.js` also has the library, sharing and `#admin`); `build.py` makes `dist/index.html` |
 | `web/` | Svelte + Vite UI source; builds to `src/dump_studio/static/` (gitignored) |
 | `tests/` | pytest suite; offline; never reads real photos |
 | `docs/how-to-use.md` | End-user guide |
