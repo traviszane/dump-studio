@@ -83,12 +83,26 @@ const DB = (() => {
 })();
 let storageOk = true;
 const memLooks = new Map();
-async function storeLook(look) {
+async function storeLocal(look) {
   const rec = { ...look, lut: look.lut.buffer.slice(0) };
+  delete rec.cloud;
   if (storageOk) { try { await DB.put(rec); return; } catch { storageOk = false; } }
   memLooks.set(look.id, look);
 }
-async function removeLook(id) { if (storageOk) { try { await DB.del(id); } catch { /* ignore */ } } memLooks.delete(id); }
+async function removeLocal(id) { if (storageOk) { try { await DB.del(id); } catch { /* ignore */ } } memLooks.delete(id); }
+// A look lives either on this device or, when you're signed in on the Dump Studio site, in your account.
+async function storeLook(look) {
+  if (!look.cloud) { await storeLocal(look); return true; }
+  const r = await api("PUT", "looks/" + look.id, lookToJSON(look));
+  if (!r.ok) editMsg(r.status === 401 ? "You were signed out, so that change wasn't saved. Sign in and try again." : "Couldn't save that to your account. Check your connection and try again.", true);
+  return r.ok;
+}
+async function removeLook(look) {
+  if (!look.cloud) { await removeLocal(look.id); return true; }
+  const r = await api("DELETE", "looks/" + look.id);
+  if (!r.ok) editMsg("Couldn't delete that from your account. Check your connection and try again.", true);
+  return r.ok;
+}
 async function loadLooks() {
   try { return (await DB.all()).map((r) => ({ ...r, lut: new Float32Array(r.lut) })); }
   catch { storageOk = false; return [...memLooks.values()]; }
@@ -106,6 +120,124 @@ function presetLook() {
   try { saved = JSON.parse(localStorage.getItem("dump-studio:preset") || "{}"); } catch { /* none */ }
   return { id: "preset", builtIn: true, name: saved.name || P.name, lut, vignette: P.vignette, grain: P.grain, strength: saved.strength ?? 1, deltaE: P.deltaE, pairs: P.pairs, created: 0 };
 }
+// ---------- your account (only on the Dump Studio site) ----------
+// The site keeps your looks behind a password so only you can open them. Photos never go there.
+const ACC = { on: false, signedIn: false, busy: false };
+const LOOK_ID = /^[A-Za-z0-9_-]{1,40}$/;
+const LUT_BYTES = 33 * 33 * 33 * 3 * 2;
+function bytesToB64(buf) {
+  const u = new Uint8Array(buf); let s = "";
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function b64ToBytes(b) { const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+const num = (x, lo, hi) => (typeof x === "number" && isFinite(x) ? Math.min(hi, Math.max(lo, x)) : null);
+function cleanVignette(v) { if (!v) return null; const s = num(v.strength, -1, 1), r = num(v.radius, 0, 2); return s == null || r == null ? null : { strength: s, radius: r }; }
+function cleanGrain(g) { if (!g) return null; const s = num(g.strength, 0, 0.2), z = num(g.size, 0, 10); return s == null || z == null ? null : { strength: s, size: z }; }
+function lookToJSON(look) {
+  const u = new Uint16Array(look.lut.length);
+  for (let i = 0; i < u.length; i++) u[i] = Math.round(Math.min(1, Math.max(0, look.lut[i])) * 65535);
+  return { kind: "dump-studio-look", v: 1, id: look.id, name: look.name, strength: look.strength, vignette: cleanVignette(look.vignette), grain: cleanGrain(look.grain), deltaE: look.deltaE ?? null, created: look.created || Date.now(), lut16: bytesToB64(u.buffer) };
+}
+function lookFromJSON(j) {
+  if (!j || typeof j.lut16 !== "string") throw new Error("That isn't a Dump Studio look file.");
+  const u8 = b64ToBytes(j.lut16);
+  if (u8.length !== LUT_BYTES) throw new Error("That look file is damaged.");
+  const u16 = new Uint16Array(u8.buffer), lut = new Float32Array(u16.length);
+  for (let i = 0; i < u16.length; i++) lut[i] = u16[i] / 65535;
+  return {
+    id: LOOK_ID.test(j.id || "") ? j.id : uid(), name: String(j.name || "Look").slice(0, 60) || "Look", lut,
+    vignette: cleanVignette(j.vignette), grain: cleanGrain(j.grain), strength: num(j.strength, 0, MAX_STRENGTH / 100) ?? 1,
+    deltaE: num(j.deltaE, 0, 100), created: num(j.created, 0, 1e15) || Date.now(),
+  };
+}
+async function api(method, path, body) {
+  try {
+    const r = await fetch("/me/" + path, { method, credentials: "same-origin", cache: "no-store", headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    let data = null;
+    try { data = await r.json(); } catch { /* not JSON */ }
+    if (r.status === 401 && path !== "login" && ACC.signedIn) signedOutHere();
+    return { ok: r.ok, status: r.status, data };
+  } catch { return { ok: false, status: 0, data: null }; }
+}
+async function loadCloudLooks() {
+  const r = await api("GET", "looks");
+  if (!r.ok || !r.data || !Array.isArray(r.data.looks)) return false;
+  const got = [];
+  for (const id of r.data.looks) {
+    if (!LOOK_ID.test(id)) continue;
+    const one = await api("GET", "looks/" + id);
+    if (!one.ok) continue;
+    try { const look = lookFromJSON(one.data); look.id = id; look.cloud = true; got.push(look); } catch { /* skip a damaged one */ }
+  }
+  got.sort((a, b) => a.created - b.created);
+  const ids = new Set(got.map((l) => l.id));
+  S.looks = [...S.looks.filter((l) => !l.cloud && !ids.has(l.id)), ...got];
+  return true;
+}
+function signedOutHere() {
+  ACC.signedIn = false;
+  const had = S.looks.some((l) => l.cloud);
+  S.looks = S.looks.filter((l) => !l.cloud);
+  if (had && !curLook()) selectLook(S.looks[0] ? S.looks[0].id : null); else renderLookList();
+  renderAccount();
+}
+function renderAccount(msg, err) {
+  const box = $("#account");
+  if (!ACC.on) { box.hidden = true; return; }
+  box.hidden = false; box.replaceChildren();
+  if (ACC.signedIn) {
+    box.append(el("p", "acc-head", "Your private looks are open"));
+    box.append(el("p", "sub", "Looks you save or import now stay in your account. Only you can open them."));
+    const out = el("button", "link small", "Sign out"); out.type = "button";
+    out.onclick = async () => { await api("POST", "logout"); signedOutHere(); };
+    box.append(out);
+  } else {
+    box.append(el("p", "acc-head", "Your private looks"));
+    box.append(el("p", "sub", "Sign in to open the looks only you can see."));
+    const form = el("form", "acc-form"), pw = el("input"), go = el("button", "primary small", "Sign in");
+    pw.type = "password"; pw.autocomplete = "current-password"; pw.placeholder = "Password"; pw.maxLength = 200; pw.required = true;
+    pw.setAttribute("aria-label", "Password");
+    form.append(pw, go);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (ACC.busy) return;
+      ACC.busy = true; go.disabled = true;
+      const r = await api("POST", "login", { password: pw.value });
+      ACC.busy = false; go.disabled = false;
+      if (r.ok) {
+        ACC.signedIn = true;
+        const loaded = await loadCloudLooks();
+        renderLookList(); if (!curLook() && S.looks[0]) selectLook(S.looks[0].id);
+        renderAccount(loaded ? "" : "Signed in, but your looks didn't load. Refresh the page to try again.", !loaded);
+        return;
+      }
+      const why = r.data && r.data.error;
+      pw.value = "";
+      renderAccount(why === "locked" ? `Too many tries. Try again in ${r.data.minutes || 10} minutes.`
+        : why === "setup" ? "Private looks aren't set up on the site yet."
+        : why === "wrong" ? "That password didn't work." : "Couldn't reach the site. Check your connection.", true);
+    };
+    box.append(form);
+  }
+  if (msg) { const m = el("p", "msg" + (err ? " err" : ""), msg); box.append(m); }
+}
+async function moveToAccount(look) {
+  const was = look.cloud; look.cloud = true;
+  if (await storeLook(look)) { await removeLocal(look.id); editMsg(`${look.name} is now in your account.`); }
+  else look.cloud = was;
+  renderLookList();
+}
+const homeFor = () => (ACC.signedIn ? { cloud: true } : {});
+async function startAccount() {
+  if (location.protocol !== "https:" && !/^(localhost|127\.0\.0\.1|.*\.localhost)$/.test(location.hostname)) return;
+  const r = await api("GET", "status");
+  if (!r.ok || !r.data || typeof r.data.signedIn !== "boolean") return; // not on the site (e.g. a saved copy)
+  ACC.on = true; ACC.signedIn = r.data.signedIn;
+  if (ACC.signedIn) await loadCloudLooks();
+  renderAccount();
+}
+
 function savePresetPrefs(look) { try { localStorage.setItem("dump-studio:preset", JSON.stringify({ name: look.name, strength: look.strength })); } catch { /* ignore */ } }
 
 // ---------- saving files ----------
@@ -161,6 +293,7 @@ function renderLookList() {
     const meta = el("div", "meta");
     meta.append(el("span", "name", look.name));
     const bits = [`Opens at ${pct(look.strength)}`];
+    if (look.cloud) bits.push("in your account");
     if (look.deltaE != null) bits.push(`match ${look.deltaE.toFixed(2)}`);
     meta.append(el("span", "sub", bits.join(" · ")));
     li.append(meta);
@@ -169,6 +302,7 @@ function renderLookList() {
       const b = (t, fn) => { const x = el("button", "link small", t); x.type = "button"; x.onclick = (e) => { e.stopPropagation(); fn(); }; tools.append(x); };
       b("Rename", () => renameLook(look));
       b("Export .cube", () => exportLook(look));
+      if (!look.builtIn && !look.cloud && ACC.signedIn) b("Move to my account", () => moveToAccount(look));
       if (!look.builtIn) b("Delete", () => deleteLook(look));
       li.append(tools);
     }
@@ -214,7 +348,7 @@ async function deleteLook(look) {
   const tools = [...document.querySelectorAll(".look")][S.looks.indexOf(look)].querySelector(".tools");
   tools.replaceChildren(el("span", "sub", "Delete this look?"));
   const yes = el("button", "link small", "Delete"), no = el("button", "link small", "Keep");
-  yes.onclick = async (e) => { e.stopPropagation(); await removeLook(look.id); S.looks = S.looks.filter((l) => l !== look); selectLook(S.looks[0] ? S.looks[0].id : null); };
+  yes.onclick = async (e) => { e.stopPropagation(); if (!(await removeLook(look))) return renderLookList(); S.looks = S.looks.filter((l) => l !== look); selectLook(S.looks[0] ? S.looks[0].id : null); };
   no.onclick = (e) => { e.stopPropagation(); renderLookList(); };
   tools.append(yes, no);
 }
@@ -223,10 +357,17 @@ $("#importCube").onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f) return;
   try {
-    const { lut, title } = DumpCore.readCube(await f.text());
-    const n = DumpCore.lutSize(lut);
-    const look = { id: uid(), name: title || f.name.replace(/\.cube$/i, ""), lut: n === 33 ? lut : resampleLut(lut, n), vignette: null, grain: null, strength: 1, deltaE: null, created: Date.now() };
-    await storeLook(look);
+    const text = await f.text();
+    let look;
+    if (/^\s*\{/.test(text)) {
+      let j; try { j = JSON.parse(text); } catch { throw new Error("That file isn't a .cube or a Dump Studio look."); }
+      look = { ...lookFromJSON(j), id: uid(), created: Date.now(), ...homeFor() };
+    } else {
+      const { lut, title } = DumpCore.readCube(text);
+      const n = DumpCore.lutSize(lut);
+      look = { id: uid(), name: title || f.name.replace(/\.cube$/i, ""), lut: n === 33 ? lut : resampleLut(lut, n), vignette: null, grain: null, strength: 1, deltaE: null, created: Date.now(), ...homeFor() };
+    }
+    if (!(await storeLook(look))) return;
     S.looks.push(look);
     selectLook(look.id);
     editMsg(`Imported ${look.name}.`);
@@ -611,11 +752,11 @@ async function showResult() {
 
 $("#saveLook").onclick = async () => {
   const R = L.result; if (!R) return;
-  const look = { id: uid(), name: $("#lookName").value.trim() || "My look", lut: R.lut, vignette: R.vignette, grain: R.grain, strength: 1, deltaE: R.deltaE, created: Date.now() };
-  await storeLook(look);
+  const look = { id: uid(), name: $("#lookName").value.trim() || "My look", lut: R.lut, vignette: R.vignette, grain: R.grain, strength: 1, deltaE: R.deltaE, created: Date.now(), ...homeFor() };
+  if (!(await storeLook(look))) { learnMsg("Couldn't save that to your account. Check your connection and try again.", true); return; }
   S.looks.push(look);
   selectLook(look.id);
-  learnMsg(storageOk ? "" : "Saved for now. This browser won't keep it after you close the page.");
+  learnMsg(storageOk || look.cloud ? "" : "Saved for now. This browser won't keep it after you close the page.");
   showView("edit");
   editMsg(`Saved ${look.name}. Add photos to try it.`);
 };
@@ -631,5 +772,7 @@ $("#pairDrop").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.
   S.looks = [...(preset ? [preset] : []), ...saved];
   renderLookList(); renderPairs(); renderStrip(); updateButtons();
   selectLook(S.looks[0] ? S.looks[0].id : null);
+  await startAccount();
+  if (!curLook() && S.looks[0]) selectLook(S.looks[0].id); else renderLookList();
 })();
 }
