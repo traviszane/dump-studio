@@ -727,7 +727,7 @@ async function makeEncoder(W, H, fps) {
   const enc = new VideoEncoder({
     output: (chunk, meta) => {
       const d = meta && meta.decoderConfig && meta.decoderConfig.description;
-      if (d && !avcC) avcC = d instanceof ArrayBuffer ? new Uint8Array(d.slice(0)) : new Uint8Array(d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength));
+      if (d && !avcC) avcC = ArrayBuffer.isView(d) ? new Uint8Array(d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength)) : new Uint8Array(d).slice();
       const data = new Uint8Array(chunk.byteLength); chunk.copyTo(data);
       samples.push({ data, duration: 1000, key: chunk.type === "key", ts: chunk.timestamp });
     },
