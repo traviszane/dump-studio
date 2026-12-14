@@ -11,7 +11,8 @@ p{margin:0}
 .muted{color:var(--mut)}
 .top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px clamp(16px,3vw,28px);border-bottom:1px solid var(--line);flex-wrap:wrap}
 .brand{font-weight:800;font-size:20px;letter-spacing:-.01em;display:flex;align-items:center;gap:10px}
-.dot{width:14px;height:14px;border-radius:50%;background:var(--acc);box-shadow:0 0 18px var(--acc)}
+/* the dot is the owner's look: its tomato red, warm orange, skin and pool blue (sampled from the LUT) */
+.dot{width:14px;height:14px;border-radius:50%;background:conic-gradient(from 200deg,#d03b23,#e97228,#ce9770,#62b1d3,#2797c9,#d03b23);box-shadow:-4px 0 14px rgba(208,59,35,.5),4px 0 14px rgba(39,151,201,.45)}
 .tabs{display:flex;gap:4px;background:var(--panel);padding:4px;border-radius:999px}
 .tabs button{border:0;background:none;padding:9px 16px;border-radius:999px;cursor:pointer;min-height:40px;color:var(--mut);font-weight:600}
 .tabs button[aria-selected=true]{background:var(--ink);color:var(--bg)}
@@ -178,6 +179,8 @@ select:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 }
 .page-wrap{max-width:820px;width:100%;margin:0 auto;padding:clamp(20px,4vw,40px) clamp(16px,3vw,28px);display:flex;flex-direction:column;gap:20px}
 .about p{font-size:18px;max-width:62ch}
+.about .by{color:var(--mut);margin-top:8px}
+.about .by a{color:var(--ink);text-decoration-color:var(--acc);text-underline-offset:3px}
 .lib-list,.adm-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 .lib-item,.adm-item{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 .lib-item .meta,.adm-item .meta{display:flex;flex-direction:column;gap:2px;flex:1}

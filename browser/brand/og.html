@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@500;600;800&display=swap">
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{width:1200px;height:630px;overflow:hidden}
+body{background:#121211;color:#f3f0ea;font-family:Figtree,sans-serif;position:relative}
+body:before{content:"";position:absolute;inset:0;background:radial-gradient(700px 500px at 88% 40%,rgba(255,106,61,.22),transparent 70%)}
+.copy{position:absolute;left:80px;top:96px;width:560px}
+.brand{display:flex;align-items:center;gap:14px;font-weight:800;font-size:30px;letter-spacing:-.01em}
+.dot{width:18px;height:18px;border-radius:50%;background:conic-gradient(from 200deg,#d03b23,#e97228,#ce9770,#62b1d3,#2797c9,#d03b23);box-shadow:-5px 0 18px rgba(208,59,35,.55),5px 0 18px rgba(39,151,201,.5)}
+h1{margin-top:44px;font-size:76px;line-height:1.0;font-weight:800;letter-spacing:-.03em}
+h1 em{font-style:normal;color:#ff6a3d}
+p{margin-top:30px;font-size:27px;line-height:1.4;color:#a29e95;font-weight:500}
+.foot{position:absolute;left:80px;bottom:64px;font-size:22px;color:#a29e95;font-weight:600;letter-spacing:.02em}
+.foot b{color:#f3f0ea;font-weight:600}
+.slides{position:absolute;right:40px;top:70px;width:500px;height:490px}
+.slide{position:absolute;width:300px;height:375px;border-radius:14px;background:#f3f0ea;padding:12px;box-shadow:0 30px 60px rgba(0,0,0,.55);display:grid;gap:8px}
+.slide i{display:block;border-radius:6px}
+.s1{left:10px;top:70px;transform:rotate(-10deg);grid-template:1fr 1fr/1fr 1fr}
+.s2{left:180px;top:40px;transform:rotate(9deg);grid-template:2fr 1fr/1fr}
+.s3{left:90px;top:80px;transform:rotate(-1deg);grid-template:3fr 2fr/1fr 1fr}
+.s3 i:first-child{grid-column:1/3}
+.a{background:linear-gradient(180deg,#62b1d3,#ce9770 45%,#e97228 75%,#d03b23)}
+.b{background:linear-gradient(180deg,#7fc6e8,#2d7fb8)}
+.c{background:linear-gradient(200deg,#f6d3b0,#d98c62)}
+.d{background:linear-gradient(170deg,#ffe3a1,#f29a3a)}
+.e{background:linear-gradient(190deg,#9ad7c3,#3c8a7a)}
+.f{background:linear-gradient(150deg,#e85a4f,#8e1f3c)}
+.sun{position:relative;overflow:hidden}
+.sun:after{content:"";position:absolute;left:-10%;right:-10%;bottom:-30%;height:60%;border-radius:50%;background:#2a1b17;opacity:.55}
+.sun:before{content:"";position:absolute;width:56px;height:56px;border-radius:50%;background:#fff3e0;right:40px;top:44px;opacity:.9}
+</style></head><body>
+<div class="copy">
+  <div class="brand"><span class="dot"></span>Dump Studio</div>
+  <h1>Your look.<br>Your <em>dump.</em></h1>
+  <p>Create a look from a few before-and-after edits, then turn a pile of photos and videos into an Instagram carousel.</p>
+</div>
+<div class="foot"><b>dump.traviszane.com</b> &nbsp;·&nbsp; free &nbsp;·&nbsp; photos stay on your device</div>
+<div class="slides">
+  <div class="slide s1"><i class="b"></i><i class="d"></i><i class="e"></i><i class="c"></i></div>
+  <div class="slide s2"><i class="f"></i><i class="b"></i></div>
+  <div class="slide s3"><i class="a sun"></i><i class="c"></i><i class="e"></i></div>
+</div>
+</body></html>

@@ -31,7 +31,7 @@ labeled **Approximate**. Drop any photo to try it on.
 
 ## In a browser (no install)
 
-`browser/` is a one-file web version of the Look Lab and looks: learn a look from
+`browser/` is a one-file web version of the Look Lab and looks: create a look from
 before/after pairs, set its strength (0–150%), and download your photos with it. It's
 the same math as the Mac app (a test checks they fit the same LUT), and everything runs
 in the browser: photos are never uploaded. Looks are kept in that browser.

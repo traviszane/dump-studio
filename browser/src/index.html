@@ -4,8 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dump Studio</title>
-<meta name="claude:search" content="Dump Studio is a photo look editor that learns a color grade from before-and-after pairs and applies it to new photos. You drop original and edited photos to learn a look, then adjust its strength with a slider and download the results. A Carousel tab turns a batch of photos and videos into Instagram carousel slides, grouping them into moments, picking the best part of each video, laying them out as mosaic, grid, polaroid or film strip, and exporting numbered JPG and MP4 slides. It has a dark darkroom-style interface with a large photo preview, a looks list and a strength slider. Similar to a LUT maker or a VSCO-style filter app.">
+<meta name="claude:search" content="Dump Studio is a photo look editor that learns a color grade from before-and-after pairs and applies it to new photos. You drop original and edited photos to create a look, then adjust its strength with a slider and download the results. A Carousel tab turns a batch of photos and videos into Instagram carousel slides, grouping them into moments, picking the best part of each video, laying them out as mosaic, grid, polaroid or film strip, and exporting numbered JPG and MP4 slides. It has a dark darkroom-style interface with a large photo preview, a looks list and a strength slider. Similar to a LUT maker or a VSCO-style filter app.">
 <meta name="robots" content="noindex">
+<meta name="description" content="Create a look from a few before-and-after edits, then turn a pile of photos and videos into an Instagram carousel. Free, and your photos never leave your device.">
+<meta name="theme-color" content="#121211">
+<link rel="icon" type="image/svg+xml" href="/*FAVICON*/">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Dump Studio">
+<meta property="og:title" content="Dump Studio: your look, your dump">
+<meta property="og:description" content="Create a look from a few before-and-after edits, then turn a pile of photos and videos into an Instagram carousel. Free, and your photos never leave your device.">
+<meta property="og:url" content="https://dump.traviszane.com/">
+<meta property="og:image" content="https://dump.traviszane.com/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Dump Studio: Your look. Your dump. Three photo carousel slides fanned out on a dark background.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Dump Studio: your look, your dump">
+<meta name="twitter:image" content="https://dump.traviszane.com/og.jpg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&display=swap">
 <style>/*STYLE*/</style>
@@ -14,9 +30,9 @@
 <header class="top">
   <div class="brand"><span class="dot"></span>Dump Studio</div>
   <nav class="tabs" role="tablist">
-    <button role="tab" data-view="edit" aria-selected="true">Edit photos</button>
+    <button role="tab" data-view="edit" aria-selected="true">Edit Photos</button>
     <button role="tab" data-view="dump" aria-selected="false">Carousel</button>
-    <button role="tab" data-view="learn" aria-selected="false">Learn a look</button>
+    <button role="tab" data-view="learn" aria-selected="false">Create a Look</button>
     <button role="tab" data-view="library" aria-selected="false" hidden>Library</button>
     <button role="tab" data-view="about" aria-selected="false">About</button>
   </nav>
@@ -161,7 +177,7 @@
   <section id="learn" class="view" hidden>
     <div class="learn-wrap">
       <div class="learn-intro">
-        <h1>Teach it a look</h1>
+        <h1>Create a Look</h1>
         <p>Drop a few photos before and after your VSCO edit. Four pairs with different light work well. I pair them up by name or by what's in them, then learn the colors, corner shading and grain.</p>
       </div>
 
@@ -173,7 +189,7 @@
       <div id="pairs" class="pairs"></div>
 
       <div class="learn-actions">
-        <button id="learnBtn" class="primary" disabled>Learn this look</button>
+        <button id="learnBtn" class="primary" disabled>Create this look</button>
         <span id="pairCount" class="muted"></span>
       </div>
       <div id="progress" class="progress" hidden>
@@ -215,7 +231,8 @@
       <h1>About</h1>
       <p>Every so often I sit on my floor with four hundred photos from a trip and try to turn them into a little zine for Instagram. A photo dump, but make it a magazine (it is still a photo dump). I built Dump Studio for exactly that night, so I could stop editing the same sunset in VSCO forty times.</p>
       <p>The look it opens with is mine. I spent way too long curating my &ldquo;style&rdquo; so the colors pop&mdash;tomato reds, swimming-pool blues, skin that looks like it just got back from somewhere warm. Use it, push the slider past 100%, make it weird.</p>
-      <p>Or teach it your own. Drop in a few photos from before and after you edit them, and it learns the look. Your looks save on your device, and you can export them as .cube files. If you want, share one to the library: I&rsquo;ll look at it, probably gasp, and approve it. Your photos never leave your phone or laptop. Not even to me.</p>
+      <p>Or create your own. Drop in a few photos from before and after you edit them, and it learns the look. Your looks save on your device, and you can export them as .cube files. If you want, share one to the library: I&rsquo;ll look at it, probably gasp, and approve it. Your photos never leave your phone or laptop. Not even to me.</p>
+      <p class="by">By <a href="https://traviszane.com">Travis Zane</a></p>
     </div>
   </section>
 

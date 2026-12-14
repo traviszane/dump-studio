@@ -31,6 +31,11 @@ if a.preset:
          "deltaE": round(rep["delta_e"], 2) if "delta_e" in rep else None}
     preset = "window.DUMP_PRESET = " + json.dumps(p).replace("<", "\\u003c") + ";"
 
+# favicon: browser/brand/favicon.svg inlined as a data URI (og.jpg and apple-touch-icon.png are
+# served as files by the site; see browser/brand/README.md)
+import urllib.parse
+fav = "data:image/svg+xml," + urllib.parse.quote(" ".join((here / "brand" / "favicon.svg").read_text().split()))
+html = html.replace("/*FAVICON*/", fav)
 out = (html.replace("/*STYLE*/", css).replace("/*WORKER*/", core + "\n" + worker)
        .replace("/*PRESET*/", preset).replace("/*APP*/", "\n".join([core, dump, mp4, app, carousel])))
 pathlib.Path(a.out).parent.mkdir(parents=True, exist_ok=True)

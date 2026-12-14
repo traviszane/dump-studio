@@ -170,7 +170,7 @@ function renderLibrary(msg, err) {
   const ul = $("#libList");
   ul.replaceChildren();
   if (!LIB.looks) { ul.append(el("li", "muted", "The library didn't load. Check your connection and refresh.")); }
-  else if (!LIB.looks.length) ul.append(el("li", "muted", "Nothing here yet. Learn a look and share it to be the first."));
+  else if (!LIB.looks.length) ul.append(el("li", "muted", "Nothing here yet. Create a look and share it to be the first."));
   for (const x of LIB.looks || []) {
     const li = el("li", "lib-item"), meta = el("div", "meta");
     meta.append(el("span", "name", x.name), el("span", "sub", x.by ? "by " + x.by : "anonymous"));
@@ -195,7 +195,7 @@ async function addFromLibrary(x) {
   await storeLook(look);
   S.looks.push(look);
   selectLook(look.id);
-  renderLibrary(`Added ${look.name}. It's saved on this device. Open Edit photos to try it.`);
+  renderLibrary(`Added ${look.name}. It's saved on this device. Open Edit Photos to try it.`);
 }
 
 // Share one of your looks. It waits for Travis to approve it.
@@ -347,7 +347,7 @@ function pct(s) { return Math.round(s * 100) + "%"; }
 function renderLookList() {
   const ul = $("#lookList");
   ul.replaceChildren();
-  if (!S.looks.length) { ul.append(el("li", "muted", "No looks yet. Learn one, or import a .cube file.")); return; }
+  if (!S.looks.length) { ul.append(el("li", "muted", "No looks yet. Create one, or import a .cube file.")); return; }
   for (const look of S.looks) {
     const li = el("li", "look");
     li.setAttribute("aria-current", look.id === S.lookId);
@@ -632,7 +632,7 @@ document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
 const fromHash = () => { if (location.hash === "#admin") showView("admin"); };
 window.addEventListener("hashchange", fromHash);
 
-// ---------- Learn a look ----------
+// ---------- Create a Look ----------
 const L = { pairs: [], result: null, work: null };
 const EDIT_HINT = /(^|[\s_\-.()])(vsco|edit|edited|after|graded|export)([\s_\-.()]|$)/i;
 const ORIG_HINT = /(^|[\s_\-.()])(orig|original|before|raw)([\s_\-.()]|$)/i;
