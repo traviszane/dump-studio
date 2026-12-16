@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Dump Studio</title>
 <meta name="claude:search" content="Dump Studio is a photo look editor that learns a color grade from before-and-after pairs and applies it to new photos. You drop original and edited photos to create a look, then adjust its strength with a slider and download the results. A Carousel tab turns a batch of photos and videos into Instagram carousel slides, grouping them into moments, picking the best part of each video, laying them out as mosaic, grid, polaroid or film strip, and exporting numbered JPG and MP4 slides. It has a dark darkroom-style interface with a large photo preview, a looks list and a strength slider. Similar to a LUT maker or a VSCO-style filter app.">
 <meta name="robots" content="noindex">
@@ -30,11 +30,11 @@
 <header class="top">
   <div class="brand"><span class="dot"></span>Dump Studio</div>
   <nav class="tabs" role="tablist">
-    <button role="tab" data-view="edit" aria-selected="true">Edit Photos</button>
-    <button role="tab" data-view="dump" aria-selected="false">Carousel</button>
-    <button role="tab" data-view="learn" aria-selected="false">Create a Look</button>
-    <button role="tab" data-view="library" aria-selected="false" hidden>Library</button>
-    <button role="tab" data-view="about" aria-selected="false">About</button>
+    <button role="tab" data-view="edit" aria-selected="true" aria-label="Edit Photos"><span class="tab-long">Edit Photos</span><span class="tab-short" aria-hidden="true">Edit</span></button>
+    <button role="tab" data-view="dump" aria-selected="false" aria-label="Carousel"><span class="tab-long">Carousel</span><span class="tab-short" aria-hidden="true">Carousel</span></button>
+    <button role="tab" data-view="learn" aria-selected="false" aria-label="Create a Look"><span class="tab-long">Create a Look</span><span class="tab-short" aria-hidden="true">Create</span></button>
+    <button role="tab" data-view="library" aria-selected="false" hidden aria-label="Library"><span class="tab-long">Library</span><span class="tab-short" aria-hidden="true">Library</span></button>
+    <button role="tab" data-view="about" aria-selected="false" aria-label="About"><span class="tab-long">About</span><span class="tab-short" aria-hidden="true">About</span></button>
   </nav>
 </header>
 
