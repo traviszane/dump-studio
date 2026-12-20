@@ -32,6 +32,13 @@ When touching `looks/`:
   and compare with the truth before and after your change.
 - The strength slider relies on `cube.blend` being exact (trilinear is linear in nodes).
 
+## Browser version
+
+- `make browser` builds one file. Test it over http (not `file://`), with a new file name or a
+  hard reload each time: simple servers let the browser cache the old page.
+- To test phone sharing on a computer, stub `navigator.canShare` and make `navigator.share`
+  reject once with `NotAllowedError`.
+
 ## Video
 
 - `ffmpeg` here has no zscale/libplacebo. HDR (HLG/PQ) → SDR is a LUT (`media/video.py`

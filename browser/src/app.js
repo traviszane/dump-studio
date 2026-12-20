@@ -322,6 +322,34 @@ async function saveFile(blob, filename) {
   return true;
 }
 
+// ---------- sharing files ----------
+// Phones only open the share sheet right after a tap, and making the files can take longer than
+// that. So the files are kept, and the next tap on the same button shares them straight away.
+const canShareFiles = () => !!(navigator.canShare && navigator.canShare({ files: [new File([new Blob()], "a.jpg", { type: "image/jpeg" })] }));
+function makeSharer(button, label, readyLabel) {
+  let ready = null, working = false; // ready: {files, key}; key says what the files were made from
+  const draw = () => { button.textContent = working ? "Getting them ready…" : ready ? readyLabel : label; button.classList.toggle("primary", !!ready); button.classList.toggle("ghost", !ready); };
+  return {
+    /** On a phone the progress message can be off screen, so the button says it too. */
+    busy(on) { working = on; draw(); },
+    /** Forget the files once what they were made from has changed. */
+    check(key) { if (ready && ready.key !== key) { ready = null; draw(); } },
+    files: (key) => (ready && ready.key === key ? ready.files : null),
+    /** Returns "shared", "closed" (the person closed the sheet) or "tap" (needs a fresh tap). */
+    async share(files, key) {
+      if (!navigator.canShare({ files })) throw new Error("Your phone can't share these files. Use Download instead.");
+      working = false; ready = { files, key }; draw();
+      try { await navigator.share({ files }); } catch (e) {
+        if (e && e.name === "AbortError") return "closed";
+        if (e && e.name === "NotAllowedError") return "tap";
+        throw e;
+      }
+      ready = null; draw();
+      return "shared";
+    },
+  };
+}
+
 // ---------- state ----------
 const S = { looks: [], lookId: null, strength: 1, photos: [], photoId: null, base: null, shown: null, holding: false, busy: false };
 const curLook = () => S.looks.find((l) => l.id === S.lookId) || null;
@@ -525,6 +553,7 @@ function selectPhoto(id) {
 
 let renderTicket = 0, rendering = false, again = false;
 async function refreshPreview() {
+  sharer.check(shareKey());
   if (!S.base) return;
   if (rendering) { again = true; return; }
   rendering = true;
@@ -567,8 +596,15 @@ function updateButtons() {
   $("#saveAll").disabled = S.photos.length < 2 || busy;
   $("#saveAll").textContent = S.photos.length > 1 ? `Download all ${S.photos.length}` : "Download all";
   const sh = $("#shareAll");
-  sh.hidden = !(navigator.canShare && navigator.canShare({ files: [new File([new Blob()], "a.jpg", { type: "image/jpeg" })] }));
+  sh.hidden = !canShareFiles();
   sh.disabled = !has || busy;
+  sharer.check(shareKey());
+}
+const sharer = makeSharer($("#shareAll"), "Save to Photos", "Ready. Tap to save");
+const shareKey = () => JSON.stringify([S.photos.map((p) => p.id), S.lookId, S.strength]);
+async function sharePhotos(files, key) {
+  const how = await sharer.share(files, key);
+  editMsg(how === "tap" ? `Your ${files.length > 1 ? files.length + " photos are" : "photo is"} ready. Tap the button again to save.` : "");
 }
 
 const outName = (p) => p.name.replace(/\.[^.]+$/, "") + "_dump.jpg";
@@ -585,7 +621,13 @@ async function renderFull(p) {
 }
 
 async function exportPhotos(list, mode) {
+  const key = shareKey(), made = mode === "share" && sharer.files(key);
+  if (made) { // already made: share before anything else, while the tap still counts
+    try { await sharePhotos(made, key); } catch (e) { editMsg((e && e.message) || "Something went wrong.", true); }
+    return;
+  }
   S.busy = true; updateButtons();
+  if (mode === "share") sharer.busy(true);
   const files = [];
   try {
     for (let i = 0; i < list.length; i++) {
@@ -594,11 +636,15 @@ async function exportPhotos(list, mode) {
       if (mode === "share") files.push(new File([blob], outName(list[i]), { type: "image/jpeg" }));
       else if (!(await saveFile(blob, outName(list[i])))) { editMsg("Download cancelled."); return; }
     }
-    if (mode === "share") { editMsg(""); await navigator.share({ files }); }
-    editMsg(mode === "share" ? "" : list.length > 1 ? `Downloaded ${list.length} photos.` : `Downloaded ${outName(list[0])}.`);
+    if (mode === "share") {
+      if (shareKey() !== key) { editMsg("You changed something while the photos were being made. Tap Save to Photos again."); return; }
+      await sharePhotos(files, key);
+      return;
+    }
+    editMsg(list.length > 1 ? `Downloaded ${list.length} photos.` : `Downloaded ${outName(list[0])}.`);
   } catch (e) {
     if (e && e.name === "AbortError") editMsg(""); else editMsg((e && e.message) || "Something went wrong.", true);
-  } finally { S.busy = false; updateButtons(); }
+  } finally { S.busy = false; sharer.busy(false); updateButtons(); }
 }
 $("#saveOne").onclick = () => curPhoto() && exportPhotos([curPhoto()], "save");
 $("#saveAll").onclick = () => exportPhotos(S.photos, "save");
@@ -681,7 +727,7 @@ async function addPairFiles(files) {
   const cand = [];
   for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) {
     const a = rest[i], b = rest[j];
-    if (Math.abs(a.w / a.h - b.w / b.h) > 0.02) continue;
+    if (Math.abs(a.w / a.h - b.w / b.h) > 0.02) continue; // cropped ones are matched below
     cand.push([corr(a.fp, b.fp), a, b]);
   }
   cand.sort((x, y) => y[0] - x[0]);
@@ -690,7 +736,21 @@ async function addPairFiles(files) {
     const [o, e] = orderPair(a, b);
     L.pairs.push({ id: uid(), orig: o, edit: e }); used.add(a); used.add(b);
   }
-  // 3) leftovers: drop into open slots, or start a pair with an empty slot
+  // 3) cropped or rotated edits: match details. Skipped for big piles, where it would be slow.
+  const odd = rest.filter((r) => !used.has(r));
+  if (odd.length > 1 && odd.length <= 16) {
+    learnMsg("Matching your photos…");
+    try {
+      const images = odd.map((r) => lumaOf(r, 600));
+      const m = await fitW({ type: "pairUp", images }, images.map((x) => x.buf));
+      for (const [i, j] of m.result) {
+        const [o, e] = orderPair(odd[i], odd[j]);
+        L.pairs.push({ id: uid(), orig: o, edit: e }); used.add(o); used.add(e);
+      }
+    } catch { /* they can still be paired by hand */ }
+    learnMsg("");
+  }
+  // 4) leftovers: drop into open slots, or start a pair with an empty slot
   for (const r of rest.filter((x) => !used.has(x))) {
     const open = L.pairs.find((p) => !p.orig || !p.edit);
     if (open) { if (!open.orig) open.orig = r; else open.edit = r; }
@@ -729,8 +789,6 @@ function renderPairs() {
     rm.onclick = () => { L.pairs = L.pairs.filter((x) => x !== p); L.result = null; $("#result").hidden = true; renderPairs(); };
     ops.append(sw, rm);
     row.append(ops);
-    if (p.orig && p.edit && Math.abs(p.orig.w / p.orig.h - p.edit.w / p.edit.h) > 0.01)
-      row.append(el("p", "warn", "These two aren't the same shape. Cropped edits don't work here yet, so export the edit uncropped."));
     box.append(row);
   }
   const add = el("button", "link", "+ Add a pair by hand"); add.type = "button";
@@ -740,24 +798,53 @@ function renderPairs() {
   $("#learnBtn").disabled = !ready.length || L.busy;
   $("#pairCount").textContent = ready.length ? `${ready.length} pair${ready.length > 1 ? "s" : ""} ready` : "";
 }
-const pairReady = (p) => p.orig && p.edit && Math.abs(p.orig.w / p.orig.h - p.edit.w / p.edit.h) <= 0.01;
+const pairReady = (p) => !!(p.orig && p.edit);
+const sameShape = (p) => Math.abs(p.orig.w / p.orig.h - p.edit.w / p.edit.h) <= 0.01;
 
 function learnMsg(t, err = false) { const m = $("#learnMsg"); m.textContent = t || ""; m.classList.toggle("err", !!err); }
 function progress(text, frac) { $("#progress").hidden = false; $("#progText").textContent = text; $("#progBar").style.width = Math.round(frac * 100) + "%"; }
 
-function preparePair(p) {
-  const E = p.edit, O = p.orig;
+/** A photo's luma at up to `side` px, for lining up and matching. */
+function lumaOf(rec, side) {
+  const [w, h] = fitSize(rec.w, rec.h, side), s = drawData(rec.im, w, h).data, d = new Float32Array(w * h);
+  for (let i = 0; i < d.length; i++) d[i] = (0.2126 * s[i * 4] + 0.7152 * s[i * 4 + 1] + 0.0722 * s[i * 4 + 2]) / 255;
+  return { w, h, buf: d.buffer };
+}
+/** The original drawn into the edit's frame. M maps original to edit pixels, both full size. */
+function drawAligned(im, M, w, h, k = 1, x0 = 0, y0 = 0) {
+  const c = canvas(w, h), g = ctx2d(c);
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+  g.setTransform(M[0] * k, M[3] * k, M[1] * k, M[4] * k, M[2] * k - x0, M[5] * k - y0);
+  g.drawImage(im, 0, 0);
+  return g.getImageData(0, 0, w, h);
+}
+
+async function preparePair(p) {
+  const E = p.edit, O = p.orig, notSame = () => new Error(`${O.name} and ${E.name} don't look like the same photo. Swap or fix that pair and try again.`);
   const [w, h] = fitSize(E.w, E.h, WORK_SIDE);
-  const ed = drawData(E.im, w, h), od = drawData(O.im, w, h);
+  // Where the edit sits in the original: it may be cropped, straightened or turned.
+  const eg = lumaOf(E, WORK_SIDE), og = lumaOf(O, 2000);
+  const al = (await fitW({ type: "align", orig: og, edit: eg }, [og.buf, eg.buf])).result;
+  if (!al && !sameShape(p)) throw new Error(`Couldn't line up ${O.name} and ${E.name}. Check that they're the same photo, or export the edit uncropped.`);
+  let M = [E.w / O.w, 0, 0, 0, E.h / O.h, 0];
+  if (al && al.method === "features") {
+    const ix = og.w / O.w, iy = og.h / O.h, ex = E.w / eg.w, ey = E.h / eg.h, m = al.M;
+    M = [m[0] * ix * ex, m[1] * iy * ex, m[2] * ex, m[3] * ix * ey, m[4] * iy * ey, m[5] * ey];
+  }
+  const ed = drawData(E.im, w, h), od = drawAligned(O.im, M, w, h, w / E.w);
+  const mask = DumpAlign.coverage(M.map((v) => (v * w) / E.w), O.w, O.h, w, h);
+  let covered = 0; for (let i = 0; i < mask.length; i++) covered += mask[i];
+  if (covered < 0.3 * mask.length) throw new Error(`${E.name} only overlaps a small part of ${O.name}.`);
   // Same photo? correlation of the two luma images
-  const fa = new Float32Array(w * h), fb = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) { fa[i] = ed.data[i * 4 + 1]; fb[i] = od.data[i * 4 + 1]; }
+  const fa = new Float32Array(covered), fb = new Float32Array(covered);
+  for (let i = 0, k = 0; i < w * h; i++) if (mask[i]) { fa[k] = ed.data[i * 4 + 1]; fb[k++] = od.data[i * 4 + 1]; }
+  if (pearson(fa, fb) < 0.5) throw notSame();
   const W = E.w, H = E.h, cs = Math.min(1024, W, H), x0 = Math.floor((W - cs) / 2), y0 = Math.floor((H - cs) / 2);
   const ec = drawData(E.im, cs, cs, -x0, -y0, W, H);
-  const oc = drawData(O.im, cs, cs, -x0, -y0, W, H);
+  const oc = drawAligned(O.im, M, cs, cs, 1, x0, y0);
   return {
-    msg: { orig: toFloat(od), edit: toFloat(ed), full: { orig: toFloat(oc), edit: toFloat(ec), fullWidth: W, fullHeight: H, x0, y0 } },
-    same: pearson(fa, fb), work: { w, h, orig: od, edit: ed },
+    msg: { orig: toFloat(od), edit: toFloat(ed), mask: mask.buffer, full: { orig: toFloat(oc), edit: toFloat(ec), fullWidth: W, fullHeight: H, x0, y0 } },
+    work: { w, h, orig: od, edit: ed },
   };
 }
 function pearson(a, b) {
@@ -774,13 +861,12 @@ $("#learnBtn").onclick = async () => {
     progress("Lining up your photos", 0.02);
     const prepped = [];
     for (let i = 0; i < ready.length; i++) {
+      progress(ready.length > 1 ? `Lining up pair ${i + 1} of ${ready.length}` : "Lining up your photos", 0.02 + (0.03 * i) / ready.length);
       await new Promise((r) => setTimeout(r, 0));
-      const pp = preparePair(ready[i]);
-      if (pp.same < 0.5) throw new Error(`${ready[i].orig.name} and ${ready[i].edit.name} don't look like the same photo. Swap or fix that pair and try again.`);
-      prepped.push(pp);
+      prepped.push(await preparePair(ready[i]));
     }
     const transfer = [];
-    for (const p of prepped) { transfer.push(p.msg.orig.buf, p.msg.edit.buf, p.msg.full.orig.buf, p.msg.full.edit.buf); }
+    for (const p of prepped) { transfer.push(p.msg.orig.buf, p.msg.edit.buf, p.msg.mask, p.msg.full.orig.buf, p.msg.full.edit.buf); }
     const r = await fitW({ type: "fit", pairs: prepped.map((p) => p.msg) }, transfer, progress);
     L.result = { ...r.result, lut: new Float32Array(r.result.lut), pairs: ready, work: prepped.map((p) => p.work) };
     progress("Done", 1);
@@ -840,7 +926,7 @@ dropZone($("#pairDrop"), addPairFiles);
 $("#pairDrop").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#pickPairs").click(); } };
 
 // ---------- for the carousel maker (carousel.js) ----------
-window.DumpApp = { el, canvas, ctx2d, fitSize, loadImage, saveFile, renderImageData, looks: () => S.looks, curLookId: () => S.lookId };
+window.DumpApp = { el, canvas, ctx2d, fitSize, loadImage, saveFile, canShareFiles, makeSharer, renderImageData, looks: () => S.looks, curLookId: () => S.lookId };
 
 // ---------- start ----------
 (async () => {

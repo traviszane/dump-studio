@@ -8,11 +8,13 @@
     <div class="slide s2"><i></i><i style="grid-column:span 2"></i><i></i></div>
     <div class="slide s3"><i style="grid-column:span 2;grid-row:span 2"></i></div>
   </div>
-  <div class="label">Dump Builder</div>
+  <div class="label">Carousel maker</div>
   <h1 class="display">Your camera roll, as a carousel.</h1>
-  <p class="muted">Drop in a whole batch of photos and videos and get up to 20 balanced collage
-    slides, ready to AirDrop. This is the next build step.</p>
-  <button class="btn" onclick={gotoLooks}>Meanwhile, see your looks →</button>
+  <p class="muted">The carousel maker lives on the Dump Studio site. Drop in a batch of photos and
+    videos and get up to 20 collage slides. They stay in your browser and are never uploaded. To
+    use one of your looks there, export its .cube here and import it on the site.</p>
+  <a class="btn accent" style="text-decoration: none" href="https://dump.traviszane.com/" target="_blank" rel="noopener">Open the carousel maker ↗</a>
+  <button class="btn ghost" onclick={gotoLooks}>See your looks</button>
 </div>
 
 <style>

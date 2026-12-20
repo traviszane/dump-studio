@@ -38,17 +38,21 @@ in the browser: photos are never uploaded. Looks are kept in that browser.
 
 `make browser` builds `browser/dist/index.html`. Put that one file on any web host.
 
-It's live at dump.traviszane.com. There, **Your private looks** (under the looks list)
-signs you in with a password so your own looks are kept in your account and open on any
-of your devices, and nobody else can see them. Looks you save or import while signed in
-go to your account; **Move to my account** moves a look from this device. **Import** takes a
-`.cube` file or a Dump Studio look file (`.json`, which also keeps grain and vignette).
-Never build the public page with `--preset`: that would put your look in it.
-Not in the browser version yet: cropped or rotated edits (export edits uncropped).
+It's live at dump.traviszane.com, which opens with Travis's look built in (he chose to make
+it public). Looks you create or import are kept on your own device; **Export .cube** keeps a
+copy anywhere else. **Import** takes a `.cube` file or a Dump Studio look file (`.json`, which
+also keeps grain and vignette). **Share to the library** sends one look, never photos, and it
+shows up in the public **Library** once Travis approves it.
 
-## Dump Builder (carousel maker)
+Edits can be cropped, straightened or turned: each edit is lined up with its original before
+the look is learned. If a pair can't be lined up, the page says which one.
 
-In the browser version, open the **Carousel** tab and drop in a batch of photos and videos (up
+On a phone, **Save to Photos** makes the files, then the button changes to **Ready. Tap to
+save** if the phone needs a second tap to open its share sheet.
+
+## Carousel maker
+
+The carousel maker is in the browser version (the Mac app links to it). There, open the **Carousel** tab and drop in a batch of photos and videos (up
 to 180; above that it leaves out near-duplicates and the weakest shots). It builds an
 Instagram carousel of up to 20 slides:
 
@@ -75,9 +79,15 @@ Instagram carousel of up to 20 slides:
   moving (without the look, so it stays smooth). **Video clips up to** sets the longest
   clip, 2 to 60 seconds; every clip on a slide is trimmed to the shortest one there.
 - **Export:** photo slides are 1080 px wide JPGs at quality 95. Slides with video are
-  looping MP4s (H.264, 30 fps, no sound, 60 s at most) with the look applied. Files are
+  looping MP4s (H.264, 30 fps, 60 s at most) with the look applied. Files are
   named 01 to 20 in posting order. On a phone, **Share** sends them to Photos.
   Video slides are made in real time, so keep the tab open while it works.
+- **Sound:** video slides keep their sound; if a slide has several videos you hear the biggest
+  one that has any. Turn off **Keep the sound** for silent slides. Browsers that can't write AAC
+  sound (Firefox, older Safari) make silent videos, and the page says so.
+- **Picking up later:** the photos, videos and layout are kept in this browser, so a refresh or
+  a closed tab doesn't lose them. **Start over** deletes them. Only one tab at a time keeps its
+  carousel, and very large batches may not fit (the page says so).
 
 Size is 4:5 (1080 x 1350) or 3:4 (1080 x 1440).
 

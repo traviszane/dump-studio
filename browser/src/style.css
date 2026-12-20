@@ -165,7 +165,7 @@ button.danger{color:#ff9b85}
 .field .link{align-self:flex-start}
 select{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 10px;font:inherit;font-size:16px;font-weight:400;width:100%}
 select:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
-.check{flex-direction:row;align-items:center;gap:10px;font-weight:500;cursor:pointer;min-height:32px}
+.check,.field .check{flex-direction:row;align-items:center;gap:10px;font-weight:500;cursor:pointer;min-height:32px}
 .check input{width:20px;height:20px;accent-color:var(--acc)}
 .colors{display:flex;gap:8px;margin-top:6px}
 .colors input{width:44px;height:36px;border:1px solid var(--line);border-radius:8px;background:none;padding:2px;cursor:pointer}

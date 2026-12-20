@@ -14,8 +14,8 @@ a = ap.parse_args()
 
 src = lambda n: (here / "src" / n).read_text()
 core, worker, app, css, html = src("core.js"), src("worker.js"), src("app.js"), src("style.css"), src("index.html")
-dump, mp4, carousel = src("dump.js"), src("mp4.js"), src("carousel.js")
-for name, text in [("core", core), ("worker", worker), ("app", app), ("dump", dump), ("mp4", mp4), ("carousel", carousel)]:
+align, dump, mp4, carousel = src("align.js"), src("dump.js"), src("mp4.js"), src("carousel.js")
+for name, text in [("core", core), ("worker", worker), ("app", app), ("align", align), ("dump", dump), ("mp4", mp4), ("carousel", carousel)]:
     assert "</script" not in text.lower(), name
 
 preset = ""
@@ -36,8 +36,8 @@ if a.preset:
 import urllib.parse
 fav = "data:image/svg+xml," + urllib.parse.quote(" ".join((here / "brand" / "favicon.svg").read_text().split()))
 html = html.replace("/*FAVICON*/", fav)
-out = (html.replace("/*STYLE*/", css).replace("/*WORKER*/", core + "\n" + worker)
-       .replace("/*PRESET*/", preset).replace("/*APP*/", "\n".join([core, dump, mp4, app, carousel])))
+out = (html.replace("/*STYLE*/", css).replace("/*WORKER*/", core + "\n" + align + "\n" + worker)
+       .replace("/*PRESET*/", preset).replace("/*APP*/", "\n".join([core, align, dump, mp4, app, carousel])))
 pathlib.Path(a.out).parent.mkdir(parents=True, exist_ok=True)
 pathlib.Path(a.out).write_text(out)
 print(a.out, f"{len(out)/1024:.0f} KB")
