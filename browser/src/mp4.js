@@ -53,11 +53,14 @@ const MATRIX = [0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000].map((v) =>
  * avc: {format: "avc"}). avcC is the decoder description. Every sample is one frame in decode
  * order; duration (and offset, display time minus decode time, if frames were reordered) is in
  * `timescale` units. Tagged BT.709 so players show the colors as drawn.
+ * audio (optional): AAC as {sampleRate, channels, config, skip, samples: [{data, duration}]}, with
+ * config the AudioSpecificConfig, durations in audio frames, and skip the silent frames an AAC
+ * encoder adds at the start (an edit list drops them, so sound and picture line up).
  */
-function muxMp4({ width, height, timescale = 30000, avcC, samples }) {
+function muxMp4({ width, height, timescale = 30000, avcC, samples, audio = null }) {
   const n = samples.length, total = samples.reduce((s, x) => s + x.duration, 0);
   const movieDur = Math.round((total * 1000) / timescale);
-  const mvhd = full("mvhd", 0, 0, bytes([[32, 0], [32, 0], [32, 1000], [32, movieDur], [32, 0x00010000], [16, 0x0100], [16, 0], [32, 0], [32, 0], ...MATRIX, [32, 0], [32, 0], [32, 0], [32, 0], [32, 0], [32, 0], [32, 2]]));
+  const mvhd = full("mvhd", 0, 0, bytes([[32, 0], [32, 0], [32, 1000], [32, movieDur], [32, 0x00010000], [16, 0x0100], [16, 0], [32, 0], [32, 0], ...MATRIX, [32, 0], [32, 0], [32, 0], [32, 0], [32, 0], [32, 0], [32, audio ? 3 : 2]]));
   const tkhd = full("tkhd", 0, 3, bytes([[32, 0], [32, 0], [32, 1], [32, 0], [32, movieDur], [32, 0], [32, 0], [16, 0], [16, 0], [16, 0], [16, 0], ...MATRIX, [32, width * 65536], [32, height * 65536]]));
   const mdhd = full("mdhd", 0, 0, bytes([[32, 0], [32, 0], [32, timescale], [32, total], [16, 0x55c4], [16, 0]]));
   const hdlr = full("hdlr", 0, 0, bytes([[32, 0], ["raw", ascii("vide")], [32, 0], [32, 0], [32, 0], ["raw", ascii("VideoHandler\0")]]));
@@ -83,20 +86,45 @@ function muxMp4({ width, height, timescale = 30000, avcC, samples }) {
   const stsc = full("stsc", 0, 0, bytes([[32, 1], [32, 1], [32, n], [32, 1]]));
   const stsz = full("stsz", 0, 0, bytes([[32, 0], [32, n], ...samples.map((s) => [32, s.data.length])]));
   const ftyp = box("ftyp", ascii("isom"), bytes([[32, 0x200]]), ascii("isomiso2avc1mp41"));
+  const videoLen = samples.reduce((s, x) => s + x.data.length, 0);
   const build = (offset) => {
     const stco = full("stco", 0, 0, bytes([[32, 1], [32, offset]]));
     const stbl = box("stbl", ...[stsd, stts, ctts, stss, stsc, stsz, stco].filter(Boolean));
-    return box("moov", mvhd, box("trak", tkhd, box("mdia", mdhd, hdlr, box("minf", vmhd, dinf, stbl))));
+    return box("moov", mvhd, box("trak", tkhd, box("mdia", mdhd, hdlr, box("minf", vmhd, dinf, stbl))), ...(audio ? [soundTrack(audio, offset + videoLen, movieDur, dinf)] : []));
   };
   const moovLen = build(0).length, offset = ftyp.length + moovLen + 8;
   const moov = build(offset);
-  const dataLen = samples.reduce((s, x) => s + x.data.length, 0);
+  const all = audio ? [...samples, ...audio.samples] : samples;
+  const dataLen = all.reduce((s, x) => s + x.data.length, 0);
   const out = new Uint8Array(offset + dataLen), dv = new DataView(out.buffer);
   out.set(ftyp, 0); out.set(moov, ftyp.length);
   dv.setUint32(ftyp.length + moov.length, dataLen + 8); out.set(ascii("mdat"), ftyp.length + moov.length + 4);
   let o = offset;
-  for (const s of samples) { out.set(s.data, o); o += s.data.length; }
+  for (const s of all) { out.set(s.data, o); o += s.data.length; }
   return out;
+}
+
+/** The trak box for an AAC track whose samples sit together at `offset`. */
+function soundTrack({ sampleRate, channels, config, skip = 0, samples }, offset, movieDur, dinf) {
+  const total = samples.reduce((s, x) => s + x.duration, 0), n = samples.length;
+  const dur = Math.min(movieDur, Math.round(((total - skip) * 1000) / sampleRate));
+  const tkhd = full("tkhd", 0, 3, bytes([[32, 0], [32, 0], [32, 2], [32, 0], [32, dur], [32, 0], [32, 0], [16, 0], [16, 0], [16, 0x0100], [16, 0], ...MATRIX, [32, 0], [32, 0]]));
+  const mdhd = full("mdhd", 0, 0, bytes([[32, 0], [32, 0], [32, sampleRate], [32, total], [16, 0x55c4], [16, 0]]));
+  const hdlr = full("hdlr", 0, 0, bytes([[32, 0], ["raw", ascii("soun")], [32, 0], [32, 0], [32, 0], ["raw", ascii("SoundHandler\0")]]));
+  const smhd = full("smhd", 0, 0, bytes([[16, 0], [16, 0]]));
+  const tag = (id, ...parts) => { const len = parts.reduce((s, p) => s + p.length, 0); return bytes([[8, id], [8, len], ...parts.map((p) => ["raw", p])]); };
+  const dec = tag(4, bytes([[8, 0x40], [8, 0x15], [8, 0], [16, 0], [32, 0], [32, 0]]), tag(5, config));
+  const esds = full("esds", 0, 0, tag(3, bytes([[16, 2], [8, 0]]), dec, tag(6, Uint8Array.of(2))));
+  const mp4a = box("mp4a", bytes([[32, 0], [16, 0], [16, 1], [32, 0], [32, 0], [16, channels], [16, 16], [32, 0], [32, sampleRate * 65536]]), esds);
+  const runs = [];
+  for (const s of samples) { const r = runs[runs.length - 1]; if (r && r[1] === s.duration) r[0]++; else runs.push([1, s.duration]); }
+  const stbl = box("stbl", full("stsd", 0, 0, bytes([[32, 1]]), mp4a),
+    full("stts", 0, 0, bytes([[32, runs.length], ...runs.flatMap(([c, d]) => [[32, c], [32, d]])])),
+    full("stsc", 0, 0, bytes([[32, 1], [32, 1], [32, n], [32, 1]])),
+    full("stsz", 0, 0, bytes([[32, 0], [32, n], ...samples.map((s) => [32, s.data.length])])),
+    full("stco", 0, 0, bytes([[32, 1], [32, offset]])));
+  const edts = box("edts", full("elst", 0, 0, bytes([[32, 1], [32, dur], [32, skip], [32, 0x00010000]])));
+  return box("trak", tkhd, edts, box("mdia", mdhd, hdlr, box("minf", smhd, dinf, stbl)));
 }
 
 // ---------- reading ----------

@@ -1,5 +1,5 @@
 {
-// Carousel maker (Dump Builder), photos only. Uses DumpBuilder (dump.js) for the math and
+// Carousel maker (Dump Builder). Uses DumpBuilder (dump.js) for the math and
 // window.DumpApp (app.js) for looks, rendering and saving. Photos never leave the browser.
 const B = self.DumpBuilder, A = window.DumpApp, M = self.Mp4;
 const $ = (s) => document.querySelector(s);
@@ -8,7 +8,7 @@ const RATIOS = { "4:5": [1080, 1350], "3:4": [1080, 1440] };
 const PREVIEW_W = 720, THUMB_W = 96;
 const MAX_ITEMS = B.DUMP.maxSlides * B.DUMP.maxPerSlide;
 const VIDEO = /\.(mov|mp4|m4v|webm|avi|3gp)$/i;
-const DEFAULTS = { ratio: "4:5", slides: 0, order: "time", style: "mosaic", gutter: 14, margin: 40, radius: 12, bg: "auto", color: "#f4f1ec", palette: ["#f4f1ec", "#e8d9c8", "#d9e4dc"], caption: false, lookId: null, strength: 1, clip: 10 };
+const DEFAULTS = { ratio: "4:5", slides: 0, order: "time", style: "mosaic", gutter: 14, margin: 40, radius: 12, bg: "auto", color: "#f4f1ec", palette: ["#f4f1ec", "#e8d9c8", "#d9e4dc"], caption: false, lookId: null, strength: 1, clip: 10, sound: true };
 const KEY = "dump-studio:carousel";
 
 let set = { ...DEFAULTS };
@@ -35,7 +35,7 @@ function restore(s) {
   if (clipChanged) { for (const it of C.all.values()) if (it.video) setClip(it); C.crops.clear(); } saveSet(); syncControls(); C.sel = null; C.swap = false;
   if (lookChanged) applyLook(); else renderAll();
 }
-function remember() { stopPlay(); hist.push(snap()); if (hist.length > 100) hist.shift(); fut.length = 0; updateUndo(); }
+function remember() { stopPlay(); touched(); hist.push(snap()); if (hist.length > 100) hist.shift(); fut.length = 0; updateUndo(); }
 function undo() { if (!hist.length || C.busy) return; fut.push(snap()); restore(hist.pop()); updateUndo(); }
 function redo() { if (!fut.length || C.busy) return; hist.push(snap()); restore(fut.pop()); updateUndo(); }
 function updateUndo() { $("#dUndo").disabled = !hist.length; $("#dRedo").disabled = !fut.length; }
@@ -379,6 +379,7 @@ function badges(g, i, k) {
 }
 
 function drawPreview(i) {
+  touched();
   const wrap = $("#car").children[i];
   if (!wrap) return;
   if (C.play && C.play.slide === i) return;
@@ -400,7 +401,7 @@ let built = "";
 function renderAll() {
   const has = C.slides.length > 0;
   $("#dumpEmpty").hidden = has; $("#dumpStage").hidden = !has;
-  updateButtons();
+  updateButtons(); touched();
   if (!has) { built = ""; return; }
   const [W, H] = size(), ph = Math.round((PREVIEW_W * H) / W), sig = `${C.slides.length}|${set.ratio}`;
   if (sig !== built) {
@@ -754,7 +755,68 @@ async function makeEncoder(W, H, fps) {
   };
 }
 
-/** A slide with video as a looping MP4: every clip trimmed to the slide's length, 30 fps, no sound. */
+// ---------- sound ----------
+const AAC = { codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate: 160000 };
+// Silent frames the AAC encoder puts first: 2112 from Apple's, 1024 from the others.
+const AAC_SKIP = /Mac|iPhone|iPad/.test(navigator.platform) ? 2112 : 1024;
+const SOUND_MAX = 600 * 1024 * 1024; // reading the sound loads the whole file, so skip huge ones
+let aacOk = null;
+async function canEncodeSound() {
+  if (aacOk == null) {
+    try { aacOk = typeof self.AudioEncoder === "function" && typeof self.AudioData === "function" && !!(await AudioEncoder.isConfigSupported(AAC)).supported; } catch { aacOk = false; }
+  }
+  return aacOk;
+}
+/** `len` seconds of a video's sound from `start`, as [left, right] at 48 kHz, or null if it has none. */
+async function readSound(file, start, len) {
+  if (file.size > SOUND_MAX) return null;
+  let buf;
+  try { buf = await new OfflineAudioContext(2, 1, AAC.sampleRate).decodeAudioData(await file.arrayBuffer()); } catch { return null; }
+  const n = Math.round(len * AAC.sampleRate), from = Math.round(start * AAC.sampleRate), fade = Math.min(960, n >> 1);
+  return [0, 1].map((c) => {
+    const out = new Float32Array(n + AAC_SKIP); // the encoder holds back its last frames, so end with silence
+    out.set(buf.getChannelData(Math.min(c, buf.numberOfChannels - 1)).subarray(from, from + n));
+    for (let k = 0; k < fade; k++) { out[k] *= k / fade; out[n - 1 - k] *= k / fade; } // no click when it loops
+    return out;
+  });
+}
+async function encodeSound([left, right]) {
+  const samples = [], n = left.length;
+  let config = null, error = null;
+  const enc = new AudioEncoder({
+    output: (chunk, meta) => {
+      const d = meta && meta.decoderConfig && meta.decoderConfig.description;
+      if (d && !config) config = ArrayBuffer.isView(d) ? new Uint8Array(d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength)) : new Uint8Array(d).slice();
+      const data = new Uint8Array(chunk.byteLength); chunk.copyTo(data);
+      samples.push({ data, duration: 1024 });
+    },
+    error: (e) => { error = e; },
+  });
+  enc.configure(AAC);
+  for (let o = 0; o < n && !error; o += 4800) {
+    const k = Math.min(4800, n - o), data = new Float32Array(k * 2);
+    data.set(left.subarray(o, o + k), 0); data.set(right.subarray(o, o + k), k);
+    const ad = new AudioData({ format: "f32-planar", sampleRate: AAC.sampleRate, numberOfFrames: k, numberOfChannels: 2, timestamp: Math.round((o * 1e6) / AAC.sampleRate), data });
+    enc.encode(ad); ad.close();
+  }
+  if (!error) await enc.flush();
+  if (enc.state !== "closed") enc.close();
+  if (error) throw error;
+  config = config || Uint8Array.of(0x11, 0x90); // AAC-LC, 48 kHz, stereo
+  return samples.length ? { sampleRate: AAC.sampleRate, channels: 2, config, skip: AAC_SKIP, samples } : null;
+}
+/** The sound for slide i: its biggest video that has any. null when there's none to keep. */
+async function slideSound(i, L, len) {
+  if (!set.sound || !(await canEncodeSound())) return null;
+  const s = C.slides[i], vids = L.cells.map((c) => ({ it: item(s.ids[c.i]), area: c.w * c.h })).filter((x) => x.it.video).sort((a, b) => b.area - a.area);
+  for (const { it } of vids) {
+    const pcm = await readSound(it.file, it.clip.start, len);
+    if (pcm && pcm[0].some((v) => Math.abs(v) > 1e-4)) { try { return await encodeSound(pcm); } catch { return null; } }
+  }
+  return null;
+}
+
+/** A slide with video as a looping MP4: every clip trimmed to the slide's length, 30 fps. */
 async function videoSlide(i, look, progress) {
   const [W, H] = size(), fps = B.DUMP.fps, L = layoutFor(i), s = C.slides[i], len = slideLen(i), N = Math.max(1, Math.round(len * fps));
   const enc = await makeEncoder(W, H, fps);
@@ -788,17 +850,30 @@ async function videoSlide(i, look, progress) {
     }
     const { avcC, samples } = await enc.finish();
     out.width = out.height = 0;
-    return new Blob([M.muxMp4({ width: W, height: H, timescale: fps * 1000, avcC, samples })], { type: "video/mp4" });
+    const audio = await slideSound(i, L, N / fps);
+    return new Blob([M.muxMp4({ width: W, height: H, timescale: fps * 1000, avcC, samples, audio })], { type: "video/mp4" });
   } finally {
     vids.forEach((x) => closeVideo(x.o));
     still.forEach((t) => { t.width = t.height = 0; });
   }
 }
 
+const sharer = A.makeSharer($("#dShare"), "Save to Photos", "Ready. Tap to save");
+async function shareSlides(files, key, note) {
+  const how = await sharer.share(files, key);
+  msg((how === "tap" ? `Your ${plural(files.length, "slide")} ${files.length === 1 ? "is" : "are"} ready. Tap the button again to save.` : "") + note, !!note);
+}
+
 async function exportSlides(mode) {
   if (!C.slides.length || C.busy) return;
+  const key = snap(), made = mode === "share" && sharer.files(key);
+  if (made) { // already made: share before anything else, while the tap still counts
+    try { await shareSlides(made, key, ""); } catch (e) { msg((e && e.message) || "Something went wrong.", true); }
+    return;
+  }
   stopPlay();
   C.busy = true; updateButtons();
+  if (mode === "share") sharer.busy(true);
   const look = curLook(), [W, H] = size(), files = [], n = C.slides.length;
   let videos = 0, stills = 0;
   try {
@@ -823,20 +898,24 @@ async function exportSlides(mode) {
       else if (!(await A.saveFile(blob, name))) { msg("Download cancelled."); return; }
       await tick();
     }
-    if (mode === "share") { msg(""); await navigator.share({ files }); }
     const what = videos ? ` (${plural(videos, "video")} as MP4)` : "";
     const still = stills ? ` This browser can't make video files, so ${plural(stills, "video slide")} came out as still photos; Chrome, Edge or Safari 16.4 and newer make them as MP4.` : "";
-    msg((mode === "share" ? "" : `Downloaded ${plural(n, "slide")}${what}, named 01 to ${String(n).padStart(2, "0")}. Post them in that order.`) + still, !!stills);
+    if (mode === "share") {
+      if (snap() !== key) msg("You changed something while the slides were being made. Tap Save to Photos again.");
+      else await shareSlides(files, key, still);
+      return;
+    }
+    msg(`Downloaded ${plural(n, "slide")}${what}, named 01 to ${String(n).padStart(2, "0")}. Post them in that order.` + still, !!stills);
   } catch (e) {
     if (e && e.name === "AbortError") msg(""); else msg((e && e.message) || "Something went wrong.", true);
-  } finally { C.busy = false; updateButtons(); }
+  } finally { C.busy = false; sharer.busy(false); updateButtons(); }
 }
 
 function updateButtons() {
   const has = C.slides.length > 0;
   for (const id of ["#dExport", "#dShuffle"]) $(id).disabled = !has || C.busy;
   const sh = $("#dShare");
-  sh.hidden = !(navigator.canShare && navigator.canShare({ files: [new File([new Blob()], "a.jpg", { type: "image/jpeg" })] }));
+  sh.hidden = !A.canShareFiles();
   sh.disabled = !has || C.busy;
   $("#dCount").textContent = countText(C.items);
   $("#dClipRow").hidden = !C.items.some((it) => it.video);
@@ -847,7 +926,7 @@ function updateButtons() {
 function syncControls() {
   $("#dRatio").value = set.ratio; $("#dOrder").value = set.order; $("#dStyle").value = set.style;
   $("#dGutter").value = set.gutter; $("#dMargin").value = set.margin; $("#dRadius").value = set.radius;
-  $("#dBg").value = set.bg; $("#dColor").value = set.color; $("#dCaption").checked = !!set.caption;
+  $("#dBg").value = set.bg; $("#dColor").value = set.color; $("#dCaption").checked = !!set.caption; $("#dSound").checked = !!set.sound;
   document.querySelectorAll(".pal").forEach((n, k) => { n.value = set.palette[k]; });
   $("#dColorRow").hidden = set.bg !== "solid"; $("#dPalRow").hidden = set.bg !== "palette";
   $("#dRadiusRow").hidden = !["grid", "mosaic"].includes(set.style);
@@ -881,6 +960,8 @@ bindSetting("#dRadius", "radius", { parse: Number, live: true });
 bindSetting("#dBg", "bg");
 bindSetting("#dColor", "color", { live: true });
 bindSetting("#dCaption", "caption", { parse: Boolean });
+bindSetting("#dSound", "sound", { parse: Boolean });
+canEncodeSound().then((ok) => { if (ok) return; $("#dSound").disabled = true; $("#dSoundNote").textContent = "This browser can't save sound, so videos come out silent. Chrome and Edge can."; });
 bindSetting("#dLook", "lookId", { look: true });
 document.querySelectorAll(".pal").forEach((n, k) => n.addEventListener("input", () => { set.palette[k] = n.value; saveSet(); renderAll(); }));
 $("#dSlides").addEventListener("input", (e) => { $("#dSlidesOut").textContent = e.target.value; });
@@ -922,9 +1003,102 @@ window.addEventListener("dumpview", (e) => {
   if (e.detail !== "dump") return;
   fillLooks(); syncControls();
   const look = curLook(), key = look ? `${look.id}|${set.strength}` : "";
-  if (key !== C.lookKey) applyLook(); else renderAll();
+  const shown = key !== C.lookKey ? applyLook() : renderAll();
+  if (C.slides.length) goTo(C.cur, true); // a hidden carousel loses its scroll position
+  if (K.note) Promise.resolve(shown).then(() => { msg(K.note); K.note = ""; });
 });
 window.addEventListener("resize", () => { if (!$("#dump").hidden && C.slides.length) goTo(C.cur, true); });
 
+// ---------- keeping the carousel ----------
+// The photos, videos and layout are copied into this browser's own storage (IndexedDB), so a
+// refresh or a closed tab doesn't lose the work. Nothing is uploaded; "Start over" deletes it.
+const Keep = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open("dump-studio-carousel", 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore("items", { keyPath: "id" }); r.result.createObjectStore("state"); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (store, mode, fn) => {
+    const db = await open();
+    return new Promise((res, rej) => { const t = db.transaction(store, mode), r = fn(t.objectStore(store)); t.oncomplete = () => res(r && r.result); t.onerror = t.onabort = () => rej(t.error || new Error("Storage failed")); });
+  };
+  return {
+    state: () => tx("state", "readonly", (s) => s.get("now")), setState: (v) => tx("state", "readwrite", (s) => s.put(v, "now")),
+    ids: () => tx("items", "readonly", (s) => s.getAllKeys()), item: (id) => tx("items", "readonly", (s) => s.get(id)),
+    put: (v) => tx("items", "readwrite", (s) => s.put(v)), del: (id) => tx("items", "readwrite", (s) => s.delete(id)),
+  };
+})();
+const K = { on: false, saved: new Set(), last: "", timer: 0, running: null, full: false, note: "" };
+const toBlob = (cv) => new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error("Couldn't keep a preview."))), "image/jpeg", 0.92));
+
+function touched() {
+  if (K.check) return;
+  K.check = setTimeout(() => { K.check = 0; if (!C.busy) sharer.check(snap()); }, 0); // after the change lands
+  clearTimeout(K.timer); K.timer = setTimeout(keepNow, 800);
+}
+async function keepNow() {
+  if (!K.on || K.running) return;
+  if (C.busy) { K.timer = setTimeout(keepNow, 800); return; }
+  const now = snap();
+  if (now === K.last) return;
+  K.running = (async () => {
+    const items = C.items.slice(), want = new Set(items.map((it) => it.id));
+    // photos first, then the layout that uses them, then clear out what's no longer used
+    for (const it of items) if (!K.saved.has(it.id)) {
+      const { proxy, ...rest } = it;
+      await Keep.put({ ...rest, proxyBlob: await toBlob(proxy) }); K.saved.add(it.id);
+    }
+    await Keep.setState({ v: 1, snap: now, cur: C.cur }); K.last = now;
+    for (const id of [...K.saved]) if (!want.has(id)) { await Keep.del(id); K.saved.delete(id); }
+  })();
+  let ok = true;
+  try { await K.running; K.full = false; } catch {
+    ok = false; // the last version that fit is still there; the next change tries again
+    if (!K.full) msg("There isn't enough room in this browser to keep your latest changes. Download your slides before you close this page.", true);
+    K.full = true;
+  } finally { K.running = null; }
+  if (ok && snap() !== K.last) { clearTimeout(K.timer); K.timer = setTimeout(keepNow, 800); }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") keepNow(); });
+
+async function reopen() {
+  const st = await Keep.state(), ids = new Set(await Keep.ids());
+  K.saved = ids;
+  if (!st || st.v !== 1) return;
+  const o = JSON.parse(st.snap);
+  if (!o.items.length) return;
+  const got = [];
+  for (const id of o.items) {
+    const r = ids.has(id) && (await Keep.item(id));
+    if (!r) continue;
+    const { proxyBlob, ...it } = r, im = await A.loadImage(proxyBlob);
+    it.proxy = A.canvas(im.w, im.h); A.ctx2d(it.proxy).drawImage(im.im, 0, 0); URL.revokeObjectURL(im.url);
+    got.push(it);
+  }
+  if (!got.length) return;
+  for (const it of got) C.all.set(it.id, it);
+  const have = new Set(got.map((it) => it.id));
+  o.slides = o.slides.map((s) => ({ ...s, ids: s.ids.filter((id) => have.has(id)) })).filter((s) => s.ids.length);
+  o.set = { ...DEFAULTS, ...o.set };
+  C.cur = Math.max(0, Math.min(st.cur || 0, o.slides.length - 1));
+  K.last = st.snap;
+  restore(JSON.stringify(o));
+  K.note = "Here's the carousel you were working on. Start over clears it from this device.";
+  if (!$("#dump").hidden) { msg(K.note); K.note = ""; }
+}
+
+// Only one tab keeps the carousel, so two tabs can't overwrite each other.
+async function startKeeping() {
+  C.busy = true; updateButtons();
+  try { await reopen(); K.on = true; } catch { /* no storage here (a private window, say): it works, just isn't kept */ }
+  finally { C.busy = false; updateButtons(); }
+}
 syncControls(); updateUndo(); renderAll();
+if (navigator.locks) navigator.locks.request("dump-studio-carousel", { ifAvailable: true }, async (lock) => {
+  if (!lock) { msg("Your carousel is open in another tab. Changes here won't be kept."); return; }
+  await startKeeping();
+  await new Promise(() => {}); // hold the lock until the tab closes
+}).catch(() => {});
+else startKeeping();
 }

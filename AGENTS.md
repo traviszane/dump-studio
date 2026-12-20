@@ -33,9 +33,9 @@ push at every stopping point.
 - **Visitors' looks** stay on their own device (IndexedDB) with "Export .cube". "Share to the
   library" sends one look (never photos) to a queue the owner approves at
   https://dump.traviszane.com/#admin (password sign-in; no tab or link to it).
-- **Mac app** (FastAPI + Svelte, below): Look Lab with the strength slider. Dump Builder in the
-  Mac app is still a placeholder; the carousel maker is being built in the browser version
-  first (photos done, video in progress on `feat/` branches).
+- **Mac app** (FastAPI + Svelte, below): Look Lab with the strength slider. The carousel maker
+  exists only in the browser version (photos, videos, sound, autosave); the Mac app's Dump
+  Builder tab links to it on purpose, so don't build a second one.
 
 ## How to run
 
@@ -64,7 +64,7 @@ Make a synthetic demo pair: `.venv/bin/python -m dump_studio.synth ~/Desktop/pai
 | `src/dump_studio/looks/` | Look Lab: `align`, `lut_fit`, `fit` (pipeline), `effects` (grain/vignette), `approx`, `cube`, `color`, `store`, `apply` |
 | `src/dump_studio/dump/` | Dump Builder (analysis, distribution, layouts, render, export) |
 | `src/dump_studio/synth.py` | Procedural test photo + known "VSCO-like" look (tests and demos) |
-| `browser/` | One-file web version: `core.js` (LUT fit, port of `looks/`), `dump.js` (carousel planning and layouts, Node-tested in `browser/tests/dump.test.js`), `mp4.js` (BT.709 frame conversion and MP4 writer for video slides, tested in `browser/tests/mp4.test.js`), `app.js` + `carousel.js` (UI; `app.js` also has the library, sharing and `#admin`); `build.py` makes `dist/index.html` |
+| `browser/` | One-file web version: `core.js` (LUT fit, port of `looks/`), `align.js` (lines up cropped or rotated edits; tested by `tests/test_browser_align.py`), `dump.js` (carousel planning and layouts, Node-tested in `browser/tests/dump.test.js`), `mp4.js` (BT.709 frame conversion and MP4 writer for video slides with AAC sound, tested in `browser/tests/mp4.test.js`), `app.js` + `carousel.js` (UI; `app.js` also has the library, sharing and `#admin`); `build.py` makes `dist/index.html` |
 | `web/` | Svelte + Vite UI source; builds to `src/dump_studio/static/` (gitignored) |
 | `tests/` | pytest suite; offline; never reads real photos |
 | `docs/how-to-use.md` | End-user guide |
@@ -107,6 +107,13 @@ User data lives **outside the repo** in `~/Pictures/Dump Studio/` (`Looks/`, `Pr
   with the identity LUT (exact, since trilinear lookup is linear in the nodes); above 1 it
   extrapolates and clips to [0, 1]. Grain and vignette scale by the same number. Range is
   0 to `[look].max_strength` (1.5); each saved look stores its default in `look.json`.
+- **Browser alignment** (`browser/src/align.js`): small SIFT + RANSAC similarity on 500 px copies
+  (larger ones if unsure), then patch correlation across the frame refines it to an affine. A
+  pair is accepted only if 30+ patches agree or 20+ features do.
+- **Browser sharing** (`makeSharer` in `app.js`): phones allow the share sheet only right after a
+  tap, so finished files are kept and the next tap shares them with nothing awaited first.
+- **Browser autosave** (`Keep` in `carousel.js`): items and layout go to IndexedDB
+  `dump-studio-carousel`; a Web Lock lets only one tab write.
 - **Video looks** (`media/video.py`): HDR→SDR is folded into the LUT (65³) so ffmpeg `lut3d`
   does everything; vignette via a 16-bit mask + `blend`, grain via a looped grain clip +
   `grainmerge`. Audio copied, metadata kept.

@@ -92,7 +92,7 @@
         <h1>Your camera roll, as a carousel</h1>
         <p>Drop in a whole batch of photos and videos. I sort them by when they were taken, keep shots from the same moment together, pick the best part of each video, and lay them out as up to 20 collage slides for Instagram.</p>
         <label class="primary btn-label">Pick photos and videos<input id="dPick" type="file" accept="image/*,video/*" multiple hidden></label>
-        <p class="muted small">or drop them anywhere here. They stay on this device.</p>
+        <p class="muted small">or drop them anywhere here. They stay on this device, and your carousel is kept here until you start over.</p>
       </div>
       <div id="dumpStage" hidden>
         <div class="dump-bar">
@@ -157,6 +157,8 @@
         <div class="row"><label for="dClip">Video clips up to</label><output id="dClipOut">10 s</output></div>
         <input id="dClip" type="range" min="2" max="60" step="1" value="10">
         <p class="muted small">Each video uses its best part. Videos on one slide play for the same length.</p>
+        <label class="check"><input id="dSound" type="checkbox"> Keep the sound</label>
+        <p id="dSoundNote" class="muted small">If a slide has more than one video, you hear the biggest.</p>
       </div>
       <label class="check"><input id="dCaption" type="checkbox"> Show the date on each slide</label>
       <div class="field">
@@ -178,7 +180,7 @@
     <div class="learn-wrap">
       <div class="learn-intro">
         <h1>Create a Look</h1>
-        <p>Drop a few photos before and after your VSCO edit. Four pairs with different light work well. I pair them up by name or by what's in them, then learn the colors, corner shading and grain.</p>
+        <p>Drop a few photos before and after your VSCO edit. Four pairs with different light work well. Cropped or straightened edits are fine. I pair them up by name or by what's in them, then learn the colors, corner shading and grain.</p>
       </div>
 
       <div id="pairDrop" class="drop" tabindex="0">

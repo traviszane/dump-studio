@@ -89,6 +89,37 @@ function splitAnnexB(buf) {
     assert.strictEqual(strict.stderr.trim(), "");
   });
 
+  await test("an AAC track plays next to the video, with the right length and pitch", () => {
+    const w = 64, h = 64, rate = 48000, secs = 2;
+    const v = path.join(dir, "v.h264"), a = path.join(dir, "a.aac");
+    let r = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `testsrc=s=${w}x${h}:r=30:d=${secs}`, "-pix_fmt", "yuv420p", "-c:v", "libx264", "-bf", "0", "-x264-params", "aud=1:slices=1", v]);
+    assert.strictEqual(r.status, 0, String(r.stderr));
+    r = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `sine=f=1000:r=${rate}:d=${secs}`, "-ac", "2", "-c:a", "aac", "-f", "adts", a]);
+    assert.strictEqual(r.status, 0, String(r.stderr));
+    let sps, pps; const samples = [];
+    for (const n of splitAnnexB(new Uint8Array(fs.readFileSync(v)))) {
+      const t = n[0] & 31;
+      if (t === 7) sps = n; else if (t === 8) pps = n;
+      else if (t === 1 || t === 5) { const d = new Uint8Array(4 + n.length); new DataView(d.buffer).setUint32(0, n.length); d.set(n, 4); samples.push({ data: d, duration: 1000, key: t === 5 }); }
+    }
+    const avcC = Uint8Array.from([1, sps[1], sps[2], sps[3], 0xff, 0xe1, sps.length >> 8, sps.length & 255, ...sps, 1, pps.length >> 8, pps.length & 255, ...pps]);
+    const adts = new Uint8Array(fs.readFileSync(a)), sound = [];
+    for (let o = 0; o + 7 < adts.length;) { const len = ((adts[o + 3] & 3) << 11) | (adts[o + 4] << 3) | (adts[o + 5] >> 5); sound.push({ data: adts.slice(o + 7, o + len), duration: 1024 }); o += len; }
+    const file = path.join(dir, "sound.mp4");
+    fs.writeFileSync(file, M.muxMp4({ width: w, height: h, timescale: 30000, avcC, samples, audio: { sampleRate: rate, channels: 2, config: Uint8Array.of(0x11, 0x90), skip: 1024, samples: sound } }));
+    const j = JSON.parse(spawnSync("ffprobe", ["-v", "error", "-count_frames", "-show_streams", "-of", "json", file], { encoding: "utf8" }).stdout).streams;
+    assert.deepStrictEqual(j.map((s) => s.codec_name), ["h264", "aac"]);
+    assert.strictEqual(+j[0].nb_read_frames, samples.length); assert.strictEqual(+j[1].sample_rate, rate); assert.strictEqual(j[1].channels, 2);
+    assert.ok(Math.abs(+j[1].duration - secs) < 0.06, j[1].duration);
+    const dec = spawnSync("ffmpeg", ["-v", "error", "-xerror", "-i", file, "-map", "0:a", "-ac", "1", "-f", "f32le", "-"], { maxBuffer: 1 << 26 });
+    assert.strictEqual(String(dec.stderr), "");
+    const pcm = new Float32Array(dec.stdout.buffer.slice(dec.stdout.byteOffset, dec.stdout.byteOffset + (dec.stdout.length & ~3)));
+    const on = pcm.findIndex((x) => Math.abs(x) > 0.01);
+    assert.ok(on >= 0 && on < 200, "the sound starts at sample " + on);
+    let cross = 0; for (let i = rate / 2 + 1; i < rate * 1.5; i++) if (pcm[i - 1] < 0 && pcm[i] >= 0) cross++;
+    assert.ok(Math.abs(cross - 1000) <= 2, "cycles in a second: " + cross);
+  });
+
   await test("capture time comes from the movie header", async () => {
     const file = path.join(dir, "dated.mov");
     const r = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=red:s=64x64:d=0.2", "-c:v", "libx264", "-metadata", "creation_time=2025-03-19T18:30:00Z", "-y", file]);
