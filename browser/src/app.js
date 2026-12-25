@@ -325,20 +325,23 @@ async function saveFile(blob, filename) {
 // ---------- sharing files ----------
 // Phones only open the share sheet right after a tap, and making the files can take longer than
 // that. So the files are kept, and the next tap on the same button shares them straight away.
+const PHONE = matchMedia("(pointer: coarse)").matches; // phones and tablets
 const canShareFiles = () => !!(navigator.canShare && navigator.canShare({ files: [new File([new Blob()], "a.jpg", { type: "image/jpeg" })] }));
 function makeSharer(button, label, readyLabel) {
-  let ready = null, working = false; // ready: {files, key}; key says what the files were made from
-  const draw = () => { button.textContent = working ? "Getting them ready…" : ready ? readyLabel : label; button.classList.toggle("primary", !!ready); button.classList.toggle("ghost", !ready); };
+  const loud = button.classList.contains("primary"); // a main button stays filled in
+  let ready = null, working = ""; // ready: {files, key}; key says what the files were made from
+  const draw = () => { button.textContent = working || (ready ? readyLabel : typeof label === "function" ? label() : label); button.classList.toggle("primary", loud || !!ready); button.classList.toggle("ghost", !loud && !ready); };
   return {
     /** On a phone the progress message can be off screen, so the button says it too. */
-    busy(on) { working = on; draw(); },
-    /** Forget the files once what they were made from has changed. */
-    check(key) { if (ready && ready.key !== key) { ready = null; draw(); } },
+    busy(text) { working = text || ""; draw(); },
+    draw,
+    /** Forget the files once what they were made from has changed. True if it did. */
+    check(key) { if (!ready || ready.key === key) return false; ready = null; draw(); return true; },
     files: (key) => (ready && ready.key === key ? ready.files : null),
     /** Returns "shared", "closed" (the person closed the sheet) or "tap" (needs a fresh tap). */
     async share(files, key) {
       if (!navigator.canShare({ files })) throw new Error("Your phone can't share these files. Use Download instead.");
-      working = false; ready = { files, key }; draw();
+      working = ""; ready = { files, key }; draw();
       try { await navigator.share({ files }); } catch (e) {
         if (e && e.name === "AbortError") return "closed";
         if (e && e.name === "NotAllowedError") return "tap";
@@ -500,36 +503,43 @@ function editMsg(t, err = false) { const m = $("#editMsg"); m.textContent = t ||
 async function addPhotos(files) {
   const imgs = [...files].filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif|avif)$/i.test(f.name));
   if (!imgs.length) return;
-  for (const f of imgs) {
+  const failed = [];
+  for (let i = 0; i < imgs.length; i++) {
+    const f = imgs[i];
+    if (imgs.length > 3) editMsg(`Opening photo ${i + 1} of ${imgs.length}…`);
     try {
-      const L = await loadImage(f);
-      S.photos.push({ id: uid(), file: f, name: f.name, ...L });
-    } catch (e) { editMsg(e.message, true); }
+      // Keep the file and a small thumbnail, not the opened photo: a phone runs out of memory otherwise.
+      const L = await loadImage(f), k = Math.max(168 / L.w, 168 / L.h), t = canvas(168, 168), g = t.getContext("2d");
+      g.imageSmoothingQuality = "high"; g.drawImage(L.im, (168 - L.w * k) / 2, (168 - L.h * k) / 2, L.w * k, L.h * k);
+      URL.revokeObjectURL(L.url);
+      S.photos.push({ id: uid(), file: f, name: f.name, w: L.w, h: L.h, thumb: t.toDataURL("image/jpeg", 0.8) });
+      t.width = t.height = 0;
+    } catch { failed.push(f.name); continue; }
+    if (!curPhoto()) selectPhoto(S.photos[0].id); // show the first one while the rest open
   }
+  editMsg(failed.length ? `Couldn't open ${failed.length > 3 ? failed.length + " photos" : failed.join(", ")}. Try JPEG or PNG.` : "", !!failed.length);
   renderStrip();
-  if (!curPhoto() && S.photos.length) selectPhoto(S.photos[0].id);
   updateButtons();
 }
 
 function renderStrip() {
-  const strip = $("#strip");
+  const strip = $("#strip"), at = strip.scrollLeft;
   strip.replaceChildren();
   for (const p of S.photos) {
     const b = el("button", "thumb");
     b.type = "button"; b.setAttribute("aria-current", p.id === S.photoId); b.setAttribute("aria-label", p.name);
-    const im = el("img"); im.src = p.url; im.alt = ""; b.append(im);
+    const im = el("img"); im.src = p.thumb; im.alt = ""; b.append(im);
     const x = el("span", "x", "×"); x.setAttribute("role", "button"); x.setAttribute("aria-label", "Remove " + p.name);
     x.onclick = (e) => { e.stopPropagation(); removePhoto(p.id); };
     b.append(x);
     b.onclick = () => selectPhoto(p.id);
     strip.append(b);
   }
+  strip.scrollLeft = at;
   $("#empty").hidden = S.photos.length > 0;
 }
 
 function removePhoto(id) {
-  const p = S.photos.find((x) => x.id === id);
-  if (p) URL.revokeObjectURL(p.url);
   S.photos = S.photos.filter((x) => x.id !== id);
   if (S.photoId === id) {
     S.photoId = null; S.base = null; S.shown = null;
@@ -539,21 +549,23 @@ function removePhoto(id) {
   renderStrip(); updateButtons();
 }
 
-function selectPhoto(id) {
+async function selectPhoto(id) {
   S.photoId = id;
   const p = curPhoto();
   const v = $("#viewer"), dpr = Math.min(window.devicePixelRatio || 1, 2);
   const max = Math.min(PREVIEW_MAX, Math.round(Math.max(v.clientWidth, v.clientHeight) * dpr) || PREVIEW_MAX);
   const [w, h] = fitSize(p.w, p.h, max);
-  S.base = drawData(p.im, w, h);
-  S.shown = null;
   renderStrip();
-  refreshPreview();
+  try {
+    const L = await loadImage(p.file);
+    if (S.photoId === id) { S.base = drawData(L.im, w, h); S.shown = null; refreshPreview(); }
+    URL.revokeObjectURL(L.url);
+  } catch (e) { editMsg(e.message, true); }
 }
 
 let renderTicket = 0, rendering = false, again = false;
 async function refreshPreview() {
-  sharer.check(shareKey());
+  if ([sharer.check(shareKey()), oneSharer.check(oneKey())].includes(true)) editMsg("");
   if (!S.base) return;
   if (rendering) { again = true; return; }
   rendering = true;
@@ -596,13 +608,19 @@ function updateButtons() {
   $("#saveAll").disabled = S.photos.length < 2 || busy;
   $("#saveAll").textContent = S.photos.length > 1 ? `Download all ${S.photos.length}` : "Download all";
   const sh = $("#shareAll");
-  sh.hidden = !canShareFiles();
+  sh.hidden = !canShareFiles() || (PHONE && !has);
   sh.disabled = !has || busy;
-  sharer.check(shareKey());
+  $("#toDump").disabled = !has || busy;
+  // On a phone "save this photo" means the camera roll, not the Files app.
+  document.body.classList.toggle("can-share", PHONE && canShareFiles());
+  sharer.check(shareKey()); oneSharer.check(oneKey()); sharer.draw(); if (phoneSave()) oneSharer.draw();
 }
-const sharer = makeSharer($("#shareAll"), "Save to Photos", "Ready. Tap to save");
+const phoneSave = () => PHONE && canShareFiles();
+const sharer = makeSharer($("#shareAll"), () => (S.photos.length > 1 ? `Save all ${S.photos.length}` : "Save to Photos"), "Ready. Tap to save");
+const oneSharer = makeSharer($("#saveOne"), "Save this photo", "Ready. Tap to save");
 const shareKey = () => JSON.stringify([S.photos.map((p) => p.id), S.lookId, S.strength]);
-async function sharePhotos(files, key) {
+const oneKey = () => JSON.stringify([S.photoId, S.lookId, S.strength]);
+async function sharePhotos(files, key, sharer) {
   const how = await sharer.share(files, key);
   editMsg(how === "tap" ? `Your ${files.length > 1 ? files.length + " photos are" : "photo is"} ready. Tap the button again to save.` : "");
 }
@@ -611,44 +629,53 @@ const outName = (p) => p.name.replace(/\.[^.]+$/, "") + "_dump.jpg";
 
 async function renderFull(p) {
   const look = curLook();
-  const data = drawData(p.im, p.w, p.h);
+  // Phones can't make a canvas over about 16.7 megapixels (it comes out blank), so bigger photos are scaled to fit.
+  const k = PHONE ? Math.min(1, Math.sqrt(16.7e6 / (p.w * p.h))) : 1, w = Math.floor(p.w * k), h = Math.floor(p.h * k);
+  const L = await loadImage(p.file), data = drawData(L.im, w, h);
+  URL.revokeObjectURL(L.url);
   const out = look ? await renderImageData(data, look, S.strength) : data;
-  const c = canvas(p.w, p.h);
+  const c = canvas(w, h);
   c.getContext("2d").putImageData(out, 0, 0);
   const blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Couldn't make the JPEG."))), "image/jpeg", 0.95));
   c.width = c.height = 0;
   return blob;
 }
 
-async function exportPhotos(list, mode) {
-  const key = shareKey(), made = mode === "share" && sharer.files(key);
+async function exportPhotos(list, mode, sh = sharer, keyOf = shareKey) {
+  const key = keyOf(), made = mode === "share" && sh.files(key);
   if (made) { // already made: share before anything else, while the tap still counts
-    try { await sharePhotos(made, key); } catch (e) { editMsg((e && e.message) || "Something went wrong.", true); }
+    try { await sharePhotos(made, key, sh); } catch (e) { editMsg((e && e.message) || "Something went wrong.", true); }
     return;
   }
   S.busy = true; updateButtons();
-  if (mode === "share") sharer.busy(true);
   const files = [];
   try {
     for (let i = 0; i < list.length; i++) {
+      if (mode === "share") sh.busy(list.length > 1 ? `Making ${i + 1} of ${list.length}…` : "Making it…");
       editMsg(list.length > 1 ? `Making photo ${i + 1} of ${list.length} at full size…` : "Making the full-size photo…");
       const blob = await renderFull(list[i]);
       if (mode === "share") files.push(new File([blob], outName(list[i]), { type: "image/jpeg" }));
       else if (!(await saveFile(blob, outName(list[i])))) { editMsg("Download cancelled."); return; }
     }
     if (mode === "share") {
-      if (shareKey() !== key) { editMsg("You changed something while the photos were being made. Tap Save to Photos again."); return; }
-      await sharePhotos(files, key);
+      if (keyOf() !== key) { editMsg("You changed something while the photos were being made. Tap save again."); return; }
+      await sharePhotos(files, key, sh);
       return;
     }
     editMsg(list.length > 1 ? `Downloaded ${list.length} photos.` : `Downloaded ${outName(list[0])}.`);
   } catch (e) {
     if (e && e.name === "AbortError") editMsg(""); else editMsg((e && e.message) || "Something went wrong.", true);
-  } finally { S.busy = false; sharer.busy(false); updateButtons(); }
+  } finally { S.busy = false; if (mode === "share") sh.busy(""); updateButtons(); }
 }
-$("#saveOne").onclick = () => curPhoto() && exportPhotos([curPhoto()], "save");
+$("#saveOne").onclick = () => curPhoto() && (phoneSave() ? exportPhotos([curPhoto()], "share", oneSharer, oneKey) : exportPhotos([curPhoto()], "save"));
 $("#saveAll").onclick = () => exportPhotos(S.photos, "save");
 $("#shareAll").onclick = () => exportPhotos(S.photos, "share");
+
+$("#toDump").onclick = () => {
+  const detail = { files: S.photos.map((p) => p.file), lookId: S.lookId, strength: S.strength };
+  showView("dump");
+  window.dispatchEvent(new CustomEvent("dumpadd", { detail }));
+};
 
 $("#pickPhotos").onchange = (e) => { addPhotos(e.target.files); e.target.value = ""; };
 $("#pickMore").onchange = (e) => { addPhotos(e.target.files); e.target.value = ""; };
@@ -665,6 +692,7 @@ const VIEWS = ["edit", "dump", "learn", "library", "about", "admin"];
 function showView(v) {
   document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.view === v));
   for (const x of VIEWS) $("#" + x).hidden = x !== v;
+  scrollTo(0, 0);
   if (v === "edit") paint();
   if (v === "library" && SITE.on) loadLibrary();
   if (v === "admin") openAdmin();
@@ -926,7 +954,7 @@ dropZone($("#pairDrop"), addPairFiles);
 $("#pairDrop").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#pickPairs").click(); } };
 
 // ---------- for the carousel maker (carousel.js) ----------
-window.DumpApp = { el, canvas, ctx2d, fitSize, loadImage, saveFile, canShareFiles, makeSharer, renderImageData, looks: () => S.looks, curLookId: () => S.lookId };
+window.DumpApp = { el, canvas, ctx2d, fitSize, loadImage, saveFile, canShareFiles, makeSharer, PHONE, renderImageData, looks: () => S.looks, curLookId: () => S.lookId };
 
 // ---------- start ----------
 (async () => {
@@ -936,6 +964,8 @@ window.DumpApp = { el, canvas, ctx2d, fitSize, loadImage, saveFile, canShareFile
   renderLookList(); renderPairs(); renderStrip(); updateButtons();
   selectLook(S.looks[0] ? S.looks[0].id : null);
   fromHash();
+  const open = document.querySelector('.tabs [aria-selected="true"]');
+  if (open) showView(open.dataset.view); // the looks are here now, so the carousel can use them
   if (onSiteHost() && (await loadLibrary())) renderLookList(); // shows "Share to the library"
 })();
 }

@@ -23,7 +23,7 @@ push at every stopping point.
   served by the `traviszane/traviszane.com` repo: `src/dump/app.html` there is a copy of
   `python browser/build.py --preset private/looks/travis-vsco.cube --preset-report
   private/looks/travis-vsco.json --preset-name "Travis's look"`, so after changing `browser/`,
-  rebuild, copy it over, then `vite build && wrangler deploy` from that repo. See "Dump Studio"
+  rebuild, copy it over and merge that to the site repo's `main`, which publishes by itself. See "Dump Studio"
   in its AGENTS.md (library routes, limits, admin).
 - **The owner's VSCO look** was fitted from his 4 before/after pairs on 2026-12-13 (match
   ΔE 0.72; grain 0.0043/0.3, vignette 0.03/0.16). He chose to make it public: it's built into
@@ -112,6 +112,11 @@ User data lives **outside the repo** in `~/Pictures/Dump Studio/` (`Looks/`, `Pr
   pair is accepted only if 30+ patches agree or 20+ features do.
 - **Browser sharing** (`makeSharer` in `app.js`): phones allow the share sheet only right after a
   tap, so finished files are kept and the next tap shares them with nothing awaited first.
+- **Browser phone layout** (`style.css`, 860 px and under): the slide, the slide strip and one group
+  of settings (`#dPanels`) fit on one screen; undo, redo and Save sit in the header. On touch
+  devices (`PHONE` in `app.js`) Save means the share sheet, and photos over 16.7 megapixels are
+  scaled to fit because phone canvases can't be bigger. Edit Photos keeps files and small
+  thumbnails, never opened full-size photos, so a big batch doesn't run a phone out of memory.
 - **Browser autosave** (`Keep` in `carousel.js`): items and layout go to IndexedDB
   `dump-studio-carousel`; a Web Lock lets only one tab write.
 - **Video looks** (`media/video.py`): HDR→SDR is folded into the LUT (65³) so ffmpeg `lut3d`
