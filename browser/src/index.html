@@ -30,8 +30,8 @@
 <header class="top">
   <div class="brand"><span class="dot"></span>Dump Studio</div>
   <nav class="tabs" role="tablist">
-    <button role="tab" data-view="edit" aria-selected="true" aria-label="Edit Photos"><span class="tab-long">Edit Photos</span><span class="tab-short" aria-hidden="true">Edit</span></button>
-    <button role="tab" data-view="dump" aria-selected="false" aria-label="Carousel"><span class="tab-long">Carousel</span><span class="tab-short" aria-hidden="true">Carousel</span></button>
+    <button role="tab" data-view="dump" aria-selected="true" aria-label="Carousel"><span class="tab-long">Carousel</span><span class="tab-short" aria-hidden="true">Carousel</span></button>
+    <button role="tab" data-view="edit" aria-selected="false" aria-label="Edit Photos"><span class="tab-long">Edit Photos</span><span class="tab-short" aria-hidden="true">Edit</span></button>
     <button role="tab" data-view="learn" aria-selected="false" aria-label="Create a Look"><span class="tab-long">Create a Look</span><span class="tab-short" aria-hidden="true">Create</span></button>
     <button role="tab" data-view="library" aria-selected="false" hidden aria-label="Library"><span class="tab-long">Library</span><span class="tab-short" aria-hidden="true">Library</span></button>
     <button role="tab" data-view="about" aria-selected="false" aria-label="About"><span class="tab-long">About</span><span class="tab-short" aria-hidden="true">About</span></button>
@@ -39,7 +39,7 @@
 </header>
 
 <main>
-  <section id="edit" class="view">
+  <section id="edit" class="view" hidden>
     <aside class="looks">
       <div class="looks-head"><h2>Looks</h2>
         <label class="link">Import .cube<input id="importCube" type="file" accept=".cube,.json,text/plain,application/json" hidden></label>
@@ -51,8 +51,9 @@
       <div id="viewer" class="viewer" tabindex="0" aria-label="Photo preview. Press and hold to see the original.">
         <canvas id="view"></canvas>
         <div id="empty" class="empty">
-          <p class="big">Drop photos here</p>
-          <p>or <label class="link">pick photos<input id="pickPhotos" type="file" accept="image/*" multiple hidden></label>. They stay on this device.</p>
+          <p class="big"><span class="desk">Drop photos here</span><span class="hand">Edit your photos</span></p>
+          <label class="primary btn-label">Pick photos<input id="pickPhotos" type="file" accept="image/*" multiple hidden></label>
+          <p class="small">They stay on this device.</p>
         </div>
         <div id="badge" class="badge" hidden>Original</div>
       </div>
@@ -74,6 +75,7 @@
           <button id="saveOne" class="primary" disabled>Download this photo</button>
           <button id="saveAll" class="ghost" disabled>Download all</button>
           <button id="shareAll" class="ghost" hidden>Save to Photos</button>
+          <button id="toDump" class="ghost" disabled>Make a carousel</button>
         </div>
         <p id="editMsg" class="msg" aria-live="polite"></p>
       </div>
@@ -85,43 +87,45 @@
     </div>
   </section>
 
-  <section id="dump" class="view" hidden>
+  <section id="dump" class="view none">
     <div class="dump-main">
       <div id="dumpEmpty" class="dump-empty">
         <div class="fan" aria-hidden="true"><i></i><i></i><i></i></div>
         <h1>Your camera roll, as a carousel</h1>
-        <p>Drop in a whole batch of photos and videos. I sort them by when they were taken, keep shots from the same moment together, pick the best part of each video, and lay them out as up to 20 collage slides for Instagram.</p>
-        <label class="primary btn-label">Pick photos and videos<input id="dPick" type="file" accept="image/*,video/*" multiple hidden></label>
-        <p class="muted small">or drop them anywhere here. They stay on this device, and your carousel is kept here until you start over.</p>
+        <p>Pick a whole batch of photos and videos. I sort them by when they were taken and lay them out as up to 20 collage slides for Instagram. Then you change the look and the layout.</p>
+        <label id="dPickBtn" class="primary btn-label">Pick photos and videos<input id="dPick" type="file" accept="image/*,video/*" multiple hidden></label>
+        <div id="dLoad" class="progress" hidden><div class="bar"><div id="dLoadBar"></div></div></div>
+        <p id="dEmptyMsg" class="msg" aria-live="polite"></p>
+        <p class="muted small"><span class="desk">Or drop them anywhere here. </span>They stay on this device, and your carousel is kept here until you start over.</p>
       </div>
       <div id="dumpStage" hidden>
         <div class="dump-bar">
           <span id="slideNo" class="slide-no"></span>
-          <button id="dPlay" class="ghost sm" hidden>Play</button>
-          <button id="lockSlide" class="ghost sm" aria-pressed="false">Lock slide</button>
+          <button id="lockSlide" class="ghost sm" aria-pressed="false" title="Keep this slide as it is when you shuffle">Lock</button>
           <span class="grow"></span>
-          <button id="dUndo" class="ghost sm" title="Undo (Cmd+Z)">Undo</button>
-          <button id="dRedo" class="ghost sm" title="Redo (Shift+Cmd+Z)">Redo</button>
+          <button id="dUndo" class="ghost sm" title="Undo (Cmd+Z)" aria-label="Undo"><span class="desk">Undo</span><span class="hand" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3"/></svg></span></button>
+          <button id="dRedo" class="ghost sm" title="Redo (Shift+Cmd+Z)" aria-label="Redo"><span class="desk">Redo</span><span class="hand" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5l4 4-4 4M20 9H10a5 5 0 0 0 0 10h3"/></svg></span></button>
           <button id="dShuffle" class="ghost sm" title="Remix everything that isn't locked">Shuffle</button>
         </div>
         <div class="car-wrap">
           <button id="dPrev" class="nav" aria-label="Previous slide">&#8249;</button>
           <div id="car" class="car" tabindex="0" aria-label="Carousel preview. Use the arrow keys to move between slides."></div>
           <button id="dNext" class="nav" aria-label="Next slide">&#8250;</button>
+          <button id="dPlay" class="ghost sm" hidden>Play</button>
         </div>
-        <p id="dHint" class="muted small hint">Tap a photo or video to swap it, move it, make it the big one or change what's in frame. Drag one onto a slide below to move it there.</p>
+        <p id="dHint" class="muted small hint"><span class="desk">Click a photo or video to swap it, move it, make it big or change what's in frame. Drag one onto a slide below to move it there.</span><span class="hand">Tap a photo to move, swap or crop it.</span></p>
         <div id="tool" class="tool" hidden>
           <span id="tName" class="t-name"></span>
           <button id="tSwap" class="ghost sm" aria-pressed="false">Swap</button>
-          <button id="tHero" class="ghost sm">Make it the big one</button>
+          <button id="tHero" class="ghost sm">Make it big</button>
           <button id="tLeft" class="ghost sm" aria-label="Move to the previous slide">&#8592; Move</button>
           <button id="tRight" class="ghost sm" aria-label="Move to the next slide">Move &#8594;</button>
-          <button id="tPin" class="ghost sm">Keep on this slide</button>
+          <button id="tPin" class="ghost sm">Keep here</button>
           <label class="zoom">Zoom <input id="tZoom" type="range" min="1" max="2.5" step="0.05" value="1"></label>
-          <button id="tReset" class="ghost sm">Reset crop</button>
+          <button id="tReset" class="ghost sm">Reset<span class="desk"> crop</span></button>
           <button id="tRemove" class="ghost sm danger">Remove</button>
           <button id="tDone" class="link small">Done</button>
-          <p class="muted small t-tip">Drag it to change what's in frame.</p>
+          <p class="muted small t-tip"><span class="desk">Drag it to change what's in frame.</span><span class="hand">Drag it to reframe. Pinch to zoom.</span></p>
         </div>
         <div class="sstrip-wrap">
           <div id="sStrip" class="sstrip" aria-label="Slides"></div>
@@ -133,45 +137,67 @@
 
     <aside class="dump-side">
       <div class="side-head"><h2>Carousel</h2><span id="dCount" class="muted small"></span></div>
-      <div class="field">
-        <div class="row"><label for="dSlides">Slides</label><output id="dSlidesOut"></output></div>
-        <input id="dSlides" type="range" min="1" max="20" step="1" value="20">
-        <button id="dAuto" class="link small">Even out automatically</button>
+      <div id="dPanels" class="seg panel-tabs" role="tablist" aria-label="Carousel settings">
+        <button role="tab" type="button" data-panel="look" aria-selected="true">Look</button>
+        <button role="tab" type="button" data-panel="style" aria-selected="false">Style</button>
+        <button role="tab" type="button" data-panel="space" aria-selected="false">Spacing</button>
+        <button role="tab" type="button" data-panel="slides" aria-selected="false">Slides</button>
       </div>
-      <div class="field two">
-        <label>Size<select id="dRatio"><option value="4:5">4:5 portrait</option><option value="3:4">3:4 tall</option></select></label>
-        <label>Order<select id="dOrder"><option value="time">When taken</option><option value="color">Color flow</option></select></label>
+      <div class="panel on" data-panel="look">
+        <div class="field">
+          <span id="dLooksLabel" class="f-label wide">Look</span>
+          <div id="dLooks" class="look-chips" role="group" aria-labelledby="dLooksLabel"></div>
+          <div id="dStrengthRow" class="sub-field">
+            <div class="row"><label for="dStrength">Strength</label><output id="dStrengthOut">100%</output></div>
+            <input id="dStrength" type="range" min="0" max="150" step="1" value="100">
+          </div>
+        </div>
       </div>
-      <div class="field">
-        <label>Style<select id="dStyle"><option value="mosaic">Mosaic</option><option value="grid">Clean grid</option><option value="polaroid">Polaroid</option><option value="filmstrip">Film strip</option><option value="scrapbook">Scrapbook</option></select></label>
+      <div class="panel" data-panel="style">
+        <div class="field">
+          <label for="dStyle">Style</label><select id="dStyle" data-chips><option value="mosaic">Mosaic</option><option value="grid">Clean grid</option><option value="polaroid">Polaroid</option><option value="filmstrip">Film strip</option><option value="scrapbook">Scrapbook</option></select>
+        </div>
+        <div class="field">
+          <label>Background<select id="dBg"><option value="auto">From the photos, light</option><option value="autodark">From the photos, dark</option><option value="solid">One color</option><option value="palette">My palette</option></select></label>
+          <div id="dColorRow" class="colors" hidden><input id="dColor" type="color" aria-label="Background color"></div>
+          <div id="dPalRow" class="colors" hidden><input class="pal" type="color" aria-label="Palette color 1"><input class="pal" type="color" aria-label="Palette color 2"><input class="pal" type="color" aria-label="Palette color 3"></div>
+        </div>
+        <label class="check"><input id="dCaption" type="checkbox"> Show the date on each slide</label>
       </div>
-      <div class="field"><div class="row"><label for="dGutter">Spacing</label></div><input id="dGutter" type="range" min="0" max="48" step="1"></div>
-      <div class="field"><div class="row"><label for="dMargin">Border</label></div><input id="dMargin" type="range" min="0" max="120" step="2"></div>
-      <div class="field" id="dRadiusRow"><div class="row"><label for="dRadius">Corners</label></div><input id="dRadius" type="range" min="0" max="48" step="1"></div>
-      <div class="field">
-        <label>Background<select id="dBg"><option value="auto">From the photos, light</option><option value="autodark">From the photos, dark</option><option value="solid">One color</option><option value="palette">My palette</option></select></label>
-        <div id="dColorRow" class="colors" hidden><input id="dColor" type="color" aria-label="Background color"></div>
-        <div id="dPalRow" class="colors" hidden><input class="pal" type="color" aria-label="Palette color 1"><input class="pal" type="color" aria-label="Palette color 2"><input class="pal" type="color" aria-label="Palette color 3"></div>
+      <div class="panel" data-panel="space">
+        <div class="field"><div class="row"><label for="dGutter">Spacing</label></div><input id="dGutter" type="range" min="0" max="48" step="1"></div>
+        <div class="field"><div class="row"><label for="dMargin">Border</label></div><input id="dMargin" type="range" min="0" max="120" step="2"></div>
+        <div class="field" id="dRadiusRow"><div class="row"><label for="dRadius">Corners</label></div><input id="dRadius" type="range" min="0" max="48" step="1"></div>
       </div>
-      <div class="field" id="dClipRow" hidden>
-        <div class="row"><label for="dClip">Video clips up to</label><output id="dClipOut">10 s</output></div>
-        <input id="dClip" type="range" min="2" max="60" step="1" value="10">
-        <p class="muted small">Each video uses its best part. Videos on one slide play for the same length.</p>
-        <label class="check"><input id="dSound" type="checkbox"> Keep the sound</label>
-        <p id="dSoundNote" class="muted small">If a slide has more than one video, you hear the biggest.</p>
-      </div>
-      <label class="check"><input id="dCaption" type="checkbox"> Show the date on each slide</label>
-      <div class="field">
-        <label>Look<select id="dLook"></select></label>
-        <div id="dStrengthRow" class="sub-field">
-          <div class="row"><label for="dStrength">Strength</label><output id="dStrengthOut">100%</output></div>
-          <input id="dStrength" type="range" min="0" max="150" step="1" value="100">
+      <div class="panel" data-panel="slides">
+        <div class="field">
+          <div class="row"><label for="dSlides">Number of slides</label><output id="dSlidesOut"></output></div>
+          <input id="dSlides" type="range" min="1" max="20" step="1" value="20">
+          <button id="dAuto" class="link small">Even out automatically</button>
+        </div>
+        <div class="field">
+          <span class="f-label">This slide</span>
+          <div class="two-btns"><button id="dEarlier" class="ghost sm">&#8592; Earlier</button><button id="dLater" class="ghost sm">Later &#8594;</button><button id="dLock2" class="ghost sm slim" aria-pressed="false">Lock</button><button id="dShuffle2" class="ghost sm slim">Shuffle the rest</button></div>
+        </div>
+        <div class="field two">
+          <label>Size<select id="dRatio"><option value="4:5">4:5 portrait</option><option value="3:4">3:4 tall</option></select></label>
+          <label>Order<select id="dOrder"><option value="time">When taken</option><option value="color">Color flow</option></select></label>
+        </div>
+        <div class="field" id="dClipRow" hidden>
+          <div class="row"><label for="dClip">Video clips up to</label><output id="dClipOut">10 s</output></div>
+          <input id="dClip" type="range" min="2" max="60" step="1" value="10">
+          <p class="muted small">Each video uses its best part. Videos on one slide play for the same length.</p>
+          <label class="check"><input id="dSound" type="checkbox"> Keep the sound</label>
+          <p id="dSoundNote" class="muted small">If a slide has more than one video, you hear the biggest.</p>
+        </div>
+        <div class="row-links">
+          <button id="dFiles" class="link small" hidden>Download as files instead</button>
+          <button id="dClear" class="link small">Start over</button>
         </div>
       </div>
       <div class="side-actions">
+        <button id="dShare" class="primary" hidden disabled>Save to Photos</button>
         <button id="dExport" class="primary" disabled>Download slides</button>
-        <button id="dShare" class="ghost" hidden disabled>Save to Photos</button>
-        <button id="dClear" class="link small" hidden>Start over</button>
       </div>
     </aside>
   </section>

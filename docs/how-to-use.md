@@ -47,12 +47,17 @@ shows up in the public **Library** once Travis approves it.
 Edits can be cropped, straightened or turned: each edit is lined up with its original before
 the look is learned. If a pair can't be lined up, the page says which one.
 
-On a phone, **Save to Photos** makes the files, then the button changes to **Ready. Tap to
+On a phone, the button at the top right saves: **Save to Photos** in Carousel, **Save all** in
+Edit Photos (**Save this photo** saves only the one you're looking at). Photos over 16.7
+megapixels are saved a little smaller there. **Make a carousel** in Edit Photos sends your photos
+and look to the Carousel tab.
+
+**Save to Photos** makes the files, then the button changes to **Ready. Tap to
 save** if the phone needs a second tap to open its share sheet.
 
 ## Carousel maker
 
-The carousel maker is in the browser version (the Mac app links to it). There, open the **Carousel** tab and drop in a batch of photos and videos (up
+The carousel maker is in the browser version (the Mac app links to it). It opens on the **Carousel** tab. Pick or drop in a batch of photos and videos (up
 to 180; above that it leaves out near-duplicates and the weakest shots). It builds an
 Instagram carousel of up to 20 slides:
 
@@ -67,12 +72,15 @@ Instagram carousel of up to 20 slides:
 - **Big photo:** the best photo on each slide (sharp, well exposed, with faces) gets
   the biggest spot. Crops keep faces and the main subject in frame. Where the browser
   has no face detector, it guesses from skin tones and detail.
-- **Editing:** tap a photo for Swap, Make it the big one, move it to the slide before or
-  after, Keep on this slide, zoom and drag to reframe, or Remove. On a computer you can
+- **Editing:** tap a photo for Swap, Make it big, move it to the slide before or
+  after, Keep here, zoom and drag to reframe (pinch on a phone), or Remove. On a computer you can
   drag a photo onto another to swap them, or onto a slide in the strip to move it.
-  **Lock slide** keeps a slide as it is; **Shuffle** rebuilds the others. Undo and redo
+  **Earlier** and **Later** move a whole slide.
+  **Lock** keeps a slide as it is; **Shuffle** rebuilds the others. Undo and redo
   work for everything (Cmd-Z).
-- **Look:** pick one of your looks and its strength to grade every slide.
+- **Look:** pick one of your looks and its strength to grade every slide. The slide you're on
+  changes as you move the slider. On a phone, settings are under the slide: Look, Style,
+  Spacing and Slides.
 - **Videos:** each video is scored second by second (faces, motion, sharpness) and the
   best stretch is used. Its crop follows the subject and moves smoothly. Videos are
   spread across slides, at most an even share on each. **Play** shows a video slide
@@ -80,7 +88,7 @@ Instagram carousel of up to 20 slides:
   clip, 2 to 60 seconds; every clip on a slide is trimmed to the shortest one there.
 - **Export:** photo slides are 1080 px wide JPGs at quality 95. Slides with video are
   looping MP4s (H.264, 30 fps, 60 s at most) with the look applied. Files are
-  named 01 to 20 in posting order. On a phone, **Share** sends them to Photos.
+  named 01 to 20 in posting order. On a phone, **Save to Photos** sends them to your camera roll.
   Video slides are made in real time, so keep the tab open while it works.
 - **Sound:** video slides keep their sound; if a slide has several videos you hear the biggest
   one that has any. Turn off **Keep the sound** for silent slides. Browsers that can't write AAC

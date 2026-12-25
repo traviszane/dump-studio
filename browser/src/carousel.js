@@ -41,7 +41,15 @@ function redo() { if (!fut.length || C.busy) return; hist.push(snap()); restore(
 function updateUndo() { $("#dUndo").disabled = !hist.length; $("#dRedo").disabled = !fut.length; }
 
 // ---------- messages ----------
-function msg(t, err = false) { const m = $("#dumpMsg"); m.textContent = t || ""; m.classList.toggle("err", !!err); }
+// Before there are slides, the message shows under the pick button instead.
+function msg(t, err = false) { for (const s of ["#dumpMsg", "#dEmptyMsg"]) { const m = $(s); m.textContent = t || ""; m.classList.toggle("err", !!err); } }
+/** Keep a phone's screen on while something long runs. Returns a function that lets it sleep again. */
+function stayAwake() {
+  let lock = null, over = false;
+  if (navigator.wakeLock) navigator.wakeLock.request("screen").then((l) => { if (over) l.release(); else lock = l; }).catch(() => {});
+  return () => { over = true; if (lock) lock.release().catch(() => {}); };
+}
+function loading(frac) { $("#dLoad").hidden = frac == null; $("#dPickBtn").hidden = frac != null; $("#dLoadBar").style.width = Math.round((frac || 0) * 100) + "%"; }
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 // ---------- adding photos ----------
@@ -178,16 +186,19 @@ function countText(items) {
 }
 
 async function addFiles(list) {
-  if (C.busy) return;
+  list = [...list]; // the file input is cleared right after this
+  if (K.opening) { msg("Opening your last carousel first…"); await K.opening; }
+  if (C.busy) { msg("Still working on the last thing. Try again in a moment."); return; }
   stopPlay();
   const files = [...list].filter((f) => isVideoFile(f) || isPhotoFile(f));
   if (!files.length) { msg("Those don't look like photos or videos.", true); return; }
   C.busy = true; updateButtons();
-  const failed = [], badVideo = [];
+  const failed = [], badVideo = [], sleep = stayAwake();
   try {
     let first = true;
     for (let i = 0; i < files.length; i++) {
       const f = files[i], vid = isVideoFile(f);
+      loading(i / files.length);
       msg(`Reading ${vid ? "video" : "photo"} ${i + 1} of ${files.length}${vid ? ", finding its best part" : ""}…`);
       let it;
       try { it = vid ? await readVideo(f) : await readPhoto(f); } catch { (vid ? badVideo : failed).push(f.name); continue; }
@@ -210,7 +221,7 @@ async function addFiles(list) {
     if (failed.length) notes.push(`couldn't open ${failed.length > 3 ? failed.length + " files" : failed.join(", ")}${failed.some((n) => /hei[cf]$/i.test(n)) ? " (this browser can't read HEIC; Safari can)" : ""}`);
     if (badVideo.length) notes.push(`couldn't play ${badVideo.length > 3 ? badVideo.length + " videos" : badVideo.join(", ")} in this browser (Safari, or Chrome on a Mac, plays iPhone video)`);
     msg(notes.map((t) => t[0].toUpperCase() + t.slice(1) + ".").join(" "), !!notes.length);
-  } finally { C.busy = false; updateButtons(); }
+  } finally { sleep(); loading(null); C.busy = false; updateButtons(); }
 }
 
 // ---------- planning ----------
@@ -343,7 +354,7 @@ function paintSlide(g, i, k, src) {
 }
 
 function previewSrc(cell, it) {
-  const img = C.looked.get(it.id) || it.proxy, c = cropFor(it, cell);
+  const done = C.looked.get(it.id), img = done ? done.cv : it.proxy, c = cropFor(it, cell);
   return { img, sx: c.x * img.width, sy: c.y * img.height, sw: c.w * img.width, sh: c.h * img.height };
 }
 
@@ -455,12 +466,13 @@ function updateBar() {
   if (!C.slides.length) return;
   const s = C.slides[C.cur];
   const len = slideLen(C.cur);
-  $("#slideNo").textContent = `Slide ${C.cur + 1} of ${C.slides.length} · ${countText(s.ids.map(item))}${len ? " · " + secs(len) : ""}`;
+  $("#slideNo").replaceChildren(el("span", "desk", "Slide "), `${C.cur + 1} of ${C.slides.length}`, el("span", "desk", ` · ${countText(s.ids.map(item))}${len ? " · " + secs(len) : ""}`));
+  $("#dEarlier").disabled = C.cur === 0; $("#dLater").disabled = C.cur >= C.slides.length - 1;
+  drawLookChips();
   $("#dPlay").hidden = !len;
   $("#dPlay").textContent = C.play && C.play.slide === C.cur ? "Pause" : "Play";
   if (C.play && C.play.slide !== C.cur) stopPlay();
-  $("#lockSlide").textContent = s.locked ? "Unlock slide" : "Lock slide";
-  $("#lockSlide").setAttribute("aria-pressed", s.locked ? "true" : "false");
+  for (const b of [$("#lockSlide"), $("#dLock2")]) { b.textContent = s.locked ? "Unlock" : "Lock"; b.setAttribute("aria-pressed", s.locked ? "true" : "false"); }
   $("#dPrev").disabled = C.cur === 0; $("#dNext").disabled = C.cur >= C.slides.length - 1;
   updateTool();
 }
@@ -507,6 +519,19 @@ function moveItem(id, to) {
   renderAll(); goTo(to);
 }
 
+/** Swap the slide you're on with its neighbor. */
+function moveSlide(d) {
+  const i = C.cur, j = i + d;
+  if (C.busy || j < 0 || j >= C.slides.length) return;
+  remember();
+  [C.slides[i], C.slides[j]] = [C.slides[j], C.slides[i]];
+  for (const k of [i, j]) for (const id of C.slides[k].ids) if (C.pinned[id] != null) C.pinned[id] = k;
+  C.sel = null;
+  renderAll(); goTo(j);
+}
+$("#dEarlier").onclick = () => moveSlide(-1);
+$("#dLater").onclick = () => moveSlide(1);
+
 function removeItem(id) {
   const p = where(id); if (!p) return;
   remember();
@@ -527,9 +552,9 @@ function updateTool() {
   const id = C.sel.id, p = where(id), it = item(id);
   $("#tName").textContent = it.name;
   $("#tSwap").setAttribute("aria-pressed", C.swap ? "true" : "false");
-  $("#tSwap").textContent = C.swap ? "Tap a photo to swap…" : "Swap";
+  $("#tSwap").textContent = C.swap ? "Tap one…" : "Swap";
   $("#tHero").disabled = heroIndex(C.slides[p[0]]) === p[1];
-  $("#tPin").textContent = C.pinned[id] != null ? "Unpin" : "Keep on this slide";
+  $("#tPin").textContent = C.pinned[id] != null ? "Unpin" : "Keep here";
   $("#tLeft").disabled = p[0] === 0; $("#tRight").disabled = p[0] === C.slides.length - 1;
   $("#tZoom").value = String(C.zoom[id] || 1);
 }
@@ -555,19 +580,38 @@ $("#tZoom").oninput = (e) => {
   const z = +e.target.value; if (z <= 1.001) delete C.zoom[C.sel.id]; else C.zoom[C.sel.id] = z;
   drawPreview(where(C.sel.id)[0]);
 };
-$("#lockSlide").onclick = () => { remember(); const s = C.slides[C.cur]; s.locked = !s.locked; drawPreview(C.cur); updateBar(); };
+$("#lockSlide").onclick = $("#dLock2").onclick = () => { remember(); const s = C.slides[C.cur]; s.locked = !s.locked; drawPreview(C.cur); updateBar(); };
 
 function bindCanvas(cv, i) {
-  let drag = null;
+  let drag = null, pinch = null;
+  const fingers = new Map(), gap = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
   const pt = (e) => { const r = cv.getBoundingClientRect(), [W, H] = size(); return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H]; };
   cv.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || C.busy) return;
+    if (e.pointerType === "touch") {
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers.size === 2 && C.sel && C.sel.slide === i) { // two fingers: zoom the photo you picked
+        if (!drag || !drag.moved) remember();
+        drag = null; pinch = { d: Math.max(20, gap()), z: C.zoom[C.sel.id] || 1 };
+        for (const id of fingers.keys()) try { cv.setPointerCapture(id); } catch { /* finger already up */ }
+      }
+      if (fingers.size > 1) return;
+    }
     const [x, y] = pt(e), h = hit(i, x, y);
     drag = { x, y, cx: e.clientX, cy: e.clientY, h, moved: false, mode: null, id: e.pointerId };
     if (h && C.sel && C.sel.id === h.id && !C.swap) { drag.mode = "focus"; cv.setPointerCapture(e.pointerId); e.preventDefault(); }
     else if (h && e.pointerType === "mouse") { drag.mode = "move"; cv.setPointerCapture(e.pointerId); }
   });
   cv.addEventListener("pointermove", (e) => {
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch) {
+      if (fingers.size < 2 || !C.sel) return;
+      const z = Math.min(2.5, Math.max(1, (pinch.z * gap()) / pinch.d));
+      if (z <= 1.001) delete C.zoom[C.sel.id]; else C.zoom[C.sel.id] = z;
+      $("#tZoom").value = String(z);
+      if (!pinch.raf) pinch.raf = requestAnimationFrame(() => { if (pinch) pinch.raf = 0; drawPreview(i); });
+      return;
+    }
     if (!drag || drag.id !== e.pointerId) return;
     const dist = Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy);
     if (!drag.moved && dist < 6) return;
@@ -590,6 +634,8 @@ function bindCanvas(cv, i) {
     } else drag.moved = true;
   });
   const end = (e) => {
+    fingers.delete(e.pointerId);
+    if (pinch) { if (!fingers.size) { pinch = null; drawPreview(i); } return; }
     if (!drag || drag.id !== e.pointerId) return;
     const d = drag; drag = null; cv.style.cursor = "";
     document.querySelectorAll(".sthumb.drop").forEach((n) => n.classList.remove("drop"));
@@ -600,7 +646,12 @@ function bindCanvas(cv, i) {
       if (t === cv) { const [x, y] = pt(e), h2 = hit(i, x, y); if (h2 && h2.id !== d.h.id) swapItems(d.h.id, h2.id); }
       return;
     }
-    if (d.moved) return;
+    if (d.moved) {
+      // With a photo picked the page doesn't scroll by touch here, so a swipe elsewhere on the slide turns the page.
+      const dx = e.clientX - d.cx;
+      if (!d.mode && C.sel && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(e.clientY - d.cy)) { if (!C.swap) select(i, null); goTo(i + (dx < 0 ? 1 : -1)); }
+      return;
+    }
     if (C.swap && C.sel && d.h && d.h.id !== C.sel.id) { swapItems(C.sel.id, d.h.id); return; }
     select(i, d.h && !(C.sel && C.sel.id === d.h.id && !C.swap) ? d.h.id : null);
   };
@@ -614,36 +665,89 @@ function curLook() { return looks().find((l) => l.id === set.lookId) || null; }
 
 async function applyLook(quiet = false) {
   const look = curLook(), key = look ? `${look.id}|${set.strength}` : "";
-  if (key === C.lookKey && C.looked.size >= C.items.length) { renderAll(); return; }
-  C.lookKey = key; C.looked = new Map();
+  C.lookKey = key;
+  if (!look) C.looked.clear();
   renderAll();
   if (!look) return;
-  const todo = C.items.slice();
+  // Photos keep their last version until the new one is ready, and the slide you're on goes first.
+  const here = new Set(C.slides[C.cur] ? C.slides[C.cur].ids : []);
+  const todo = C.items.filter((it) => (C.looked.get(it.id) || {}).key !== key).sort((a, b) => here.has(b.id) - here.has(a.id));
   for (let i = 0; i < todo.length; i++) {
     if (C.lookKey !== key) return;
     const it = todo[i];
     if (!quiet || i % 8 === 0) msg(`Putting ${look.name} on your photos (${i + 1} of ${todo.length})…`);
     try {
-      const g = A.ctx2d(it.proxy), data = g.getImageData(0, 0, it.proxy.width, it.proxy.height);
-      const out = await A.renderImageData(data, look, set.strength);
-      const cv = A.canvas(it.proxy.width, it.proxy.height); A.ctx2d(cv).putImageData(out, 0, 0);
+      const cv = await lookOn(it, look, set.strength);
       if (C.lookKey !== key) return;
-      C.looked.set(it.id, cv);
+      C.looked.set(it.id, { cv, key });
     } catch (e) { msg("Couldn't put the look on: " + ((e && e.message) || e), true); return; }
+    if (i === here.size - 1) drawPreview(C.cur);
     if (i % 6 === 5) { const p = where(it.id); if (p) drawPreview(p[0]); }
   }
   if (C.lookKey === key) { msg(""); C.slides.forEach((_, i) => drawPreview(i)); }
 }
 
+async function lookOn(it, look, strength) {
+  const { width: w, height: h } = it.proxy;
+  const out = await A.renderImageData(A.ctx2d(it.proxy).getImageData(0, 0, w, h), look, strength);
+  const cv = A.canvas(w, h); A.ctx2d(cv).putImageData(out, 0, 0);
+  return cv;
+}
+
+/** While the strength slider moves: only the slide you're on, one pass at a time. */
+let live = false, liveAgain = false;
+async function liveLook() {
+  if (live) { liveAgain = true; return; }
+  live = true;
+  try {
+    do {
+      liveAgain = false;
+      const look = curLook(), s = C.slides[C.cur], strength = set.strength;
+      if (!look || !s) break;
+      const key = C.lookKey = `${look.id}|${strength}`;
+      for (const it of s.ids.map(item)) C.looked.set(it.id, { cv: await lookOn(it, look, strength), key });
+      if (set.lookId === look.id) drawPreview(C.cur); else C.looked.clear();
+    } while (liveAgain);
+  } catch { /* the full pass after the slider stops reports any problem */ } finally { live = false; }
+}
+
+/** The look buttons, each showing the current photo with that look on it. */
+let chipTicket = 0, chipKey = "";
+async function drawLookChips() {
+  const s = C.slides[C.cur], it = s && item(s.ids[heroIndex(s)]), box = $("#dLooks");
+  if (!it || chipKey === it.id + box.dataset.key) return;
+  chipKey = it.id + box.dataset.key;
+  const ticket = ++chipTicket, w = 84, h = 84;
+  const c = B.smartCrop(it.a, 1, focusFor(it), 1), base = A.canvas(w, h), g = A.ctx2d(base);
+  g.imageSmoothingQuality = "high";
+  g.drawImage(it.proxy, c.x * it.proxy.width, c.y * it.proxy.height, c.w * it.proxy.width, c.h * it.proxy.height, 0, 0, w, h);
+  const data = g.getImageData(0, 0, w, h);
+  for (const b of box.children) {
+    const look = looks().find((l) => l.id === b.value), cv = b.querySelector("canvas");
+    const out = look ? await A.renderImageData(new ImageData(data.data.slice(), w, h), { ...look, grain: null }, look.strength) : data;
+    if (ticket !== chipTicket) return;
+    cv.getContext("2d").putImageData(out, 0, 0);
+  }
+}
+
 function fillLooks() {
-  const sel = $("#dLook"), list = looks();
+  const box = $("#dLooks"), list = looks();
   if (set.lookId === null) { set.lookId = A.curLookId() || ""; saveSet(); }
-  sel.replaceChildren(el("option", null, "No look"));
-  sel.firstChild.value = "";
-  for (const l of list) { const o = el("option", null, l.name); o.value = l.id; sel.append(o); }
+  box.replaceChildren(...[{ id: "", name: "No look" }, ...list].map((l) => {
+    const b = el("button", "look-chip"); b.type = "button"; b.value = l.id;
+    b.append(A.canvas(84, 84), el("span", null, l.name));
+    b.onclick = () => {
+      if (set.lookId === l.id) return;
+      remember(); set.lookId = l.id;
+      if (l.id) set.strength = l.strength ?? 1; // each look opens at its own strength, as in Edit Photos
+      saveSet(); syncControls(); applyLook();
+    };
+    return b;
+  }));
+  box.dataset.key = list.map((l) => l.id + l.name).join("|");
   if (set.lookId && !list.some((l) => l.id === set.lookId)) set.lookId = "";
-  sel.value = set.lookId || "";
   $("#dStrengthRow").hidden = !set.lookId;
+  drawLookChips();
 }
 
 // ---------- playing a slide ----------
@@ -859,6 +963,7 @@ async function videoSlide(i, look, progress) {
 }
 
 const sharer = A.makeSharer($("#dShare"), "Save to Photos", "Ready. Tap to save");
+const phoneSave = () => A.PHONE && A.canShareFiles(); // the camera roll is the main way out on a phone
 async function shareSlides(files, key, note) {
   const how = await sharer.share(files, key);
   msg((how === "tap" ? `Your ${plural(files.length, "slide")} ${files.length === 1 ? "is" : "are"} ready. Tap the button again to save.` : "") + note, !!note);
@@ -873,13 +978,13 @@ async function exportSlides(mode) {
   }
   stopPlay();
   C.busy = true; updateButtons();
-  if (mode === "share") sharer.busy(true);
-  const look = curLook(), [W, H] = size(), files = [], n = C.slides.length;
+  const sleep = stayAwake(), look = curLook(), [W, H] = size(), files = [], n = C.slides.length;
   let videos = 0, stills = 0;
   try {
     for (let i = 0; i < n; i++) {
       const base = String(i + 1).padStart(2, "0");
       let blob = null, name = base + ".jpg";
+      if (mode === "share") sharer.busy(`Making ${i + 1} of ${n}…`);
       if (slideLen(i) > 0) {
         msg(`Making slide ${i + 1} of ${n}, a ${secs(slideLen(i))} video… Keep this tab open.`);
         blob = await videoSlide(i, look, (f) => msg(`Making slide ${i + 1} of ${n}, a ${secs(slideLen(i))} video (${Math.round(f * 100)}%)… Keep this tab open.`));
@@ -908,18 +1013,20 @@ async function exportSlides(mode) {
     msg(`Downloaded ${plural(n, "slide")}${what}, named 01 to ${String(n).padStart(2, "0")}. Post them in that order.` + still, !!stills);
   } catch (e) {
     if (e && e.name === "AbortError") msg(""); else msg((e && e.message) || "Something went wrong.", true);
-  } finally { C.busy = false; sharer.busy(false); updateButtons(); }
+  } finally { sleep(); C.busy = false; if (mode === "share") sharer.busy(""); updateButtons(); }
 }
 
 function updateButtons() {
   const has = C.slides.length > 0;
-  for (const id of ["#dExport", "#dShuffle"]) $(id).disabled = !has || C.busy;
+  for (const id of ["#dExport", "#dShuffle", "#dShuffle2"]) $(id).disabled = !has || C.busy;
   const sh = $("#dShare");
   sh.hidden = !A.canShareFiles();
   sh.disabled = !has || C.busy;
   $("#dCount").textContent = countText(C.items);
   $("#dClipRow").hidden = !C.items.some((it) => it.video);
-  $("#dClear").hidden = !C.items.length;
+  $("#dExport").hidden = phoneSave(); $("#dFiles").hidden = !phoneSave(); $("#dFiles").disabled = C.busy;
+  $("#dExport").className = A.canShareFiles() ? "ghost" : "primary";
+  $("#dump").classList.toggle("none", !has);
 }
 
 // ---------- settings ----------
@@ -934,7 +1041,8 @@ function syncControls() {
   $("#dSlides").max = String(max); $("#dSlides").value = String(Math.min(max, set.slides || auto));
   $("#dSlidesOut").textContent = set.slides ? String(Math.min(max, set.slides)) : `${Math.min(max, auto)} (auto)`;
   $("#dStrength").value = String(Math.round(set.strength * 100)); $("#dStrengthOut").textContent = Math.round(set.strength * 100) + "%";
-  if ($("#dLook").options.length) $("#dLook").value = set.lookId || "";
+  for (const b of $("#dLooks").children) b.setAttribute("aria-pressed", b.value === (set.lookId || "") ? "true" : "false");
+  document.querySelectorAll("select[data-chips]").forEach(syncChips);
   $("#dStrengthRow").hidden = !set.lookId;
   $("#dClip").value = String(set.clip); $("#dClipOut").textContent = secs(set.clip);
 }
@@ -951,6 +1059,22 @@ function bindSetting(sel, key, { parse = (v) => v, regen = false, look = false, 
   node.addEventListener(live ? "input" : "change", apply);
   node.addEventListener("change", () => { marked = false; });
 }
+// A select with data-chips shows its choices as buttons, so each is one tap and the slide stays in view.
+function syncChips(sel) { for (const b of sel.nextElementSibling.children) b.setAttribute("aria-pressed", b.value === sel.value ? "true" : "false"); }
+document.querySelectorAll("select[data-chips]").forEach((sel) => {
+  const row = el("div", "chips"); row.setAttribute("role", "group"); row.setAttribute("aria-label", document.querySelector(`label[for=${sel.id}]`).textContent);
+  for (const o of sel.options) {
+    const b = el("button", "chip", o.textContent); b.type = "button"; b.value = o.value;
+    b.onclick = () => { if (sel.value === o.value) return; sel.value = o.value; sel.dispatchEvent(new Event("change")); };
+    row.append(b);
+  }
+  sel.hidden = true; sel.after(row);
+});
+// On a phone the settings show one group at a time, under the slide.
+document.querySelectorAll("#dPanels button").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll("#dPanels button").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
+  document.querySelectorAll(".dump-side .panel").forEach((p) => p.classList.toggle("on", p.dataset.panel === b.dataset.panel));
+}));
 bindSetting("#dRatio", "ratio");
 bindSetting("#dOrder", "order", { regen: true });
 bindSetting("#dStyle", "style");
@@ -962,7 +1086,6 @@ bindSetting("#dColor", "color", { live: true });
 bindSetting("#dCaption", "caption", { parse: Boolean });
 bindSetting("#dSound", "sound", { parse: Boolean });
 canEncodeSound().then((ok) => { if (ok) return; $("#dSound").disabled = true; $("#dSoundNote").textContent = "This browser can't save sound, so videos come out silent. Chrome and Edge can."; });
-bindSetting("#dLook", "lookId", { look: true });
 document.querySelectorAll(".pal").forEach((n, k) => n.addEventListener("input", () => { set.palette[k] = n.value; saveSet(); renderAll(); }));
 $("#dSlides").addEventListener("input", (e) => { $("#dSlidesOut").textContent = e.target.value; });
 $("#dSlides").addEventListener("change", (e) => { remember(); set.slides = +e.target.value; saveSet(); regenerate(); syncControls(); });
@@ -973,14 +1096,19 @@ $("#dClip").addEventListener("change", (e) => {
   C.crops.clear(); renderAll(); syncControls();
 });
 $("#dAuto").onclick = () => { remember(); set.slides = 0; saveSet(); regenerate(); syncControls(); };
-$("#dStrength").addEventListener("input", (e) => { $("#dStrengthOut").textContent = e.target.value + "%"; });
-$("#dStrength").addEventListener("change", (e) => { remember(); set.strength = +e.target.value / 100; saveSet(); applyLook(); });
+let strengthMark = false;
+$("#dStrength").addEventListener("input", (e) => {
+  if (!strengthMark) { remember(); strengthMark = true; }
+  set.strength = +e.target.value / 100; $("#dStrengthOut").textContent = e.target.value + "%"; liveLook();
+});
+$("#dStrength").addEventListener("change", () => { strengthMark = false; saveSet(); applyLook(); });
 $("#dStrength").addEventListener("dblclick", () => { remember(); set.strength = 1; saveSet(); syncControls(); applyLook(); });
 
-$("#dShuffle").onclick = () => { if (C.busy) return; remember(); C.seed = 1 + Math.floor(Math.random() * 1e6); C.sel = null; regenerate(); };
+$("#dShuffle").onclick = $("#dShuffle2").onclick = () => { if (C.busy) return; remember(); C.seed = 1 + Math.floor(Math.random() * 1e6); C.sel = null; regenerate(); };
 $("#dUndo").onclick = undo;
 $("#dRedo").onclick = redo;
 $("#dExport").onclick = () => exportSlides("save");
+$("#dFiles").onclick = () => exportSlides("save");
 $("#dShare").onclick = () => exportSlides("share");
 $("#dClear").onclick = () => { if (C.busy) return; remember(); C.items = []; C.slides = []; C.sel = null; C.pinned = {}; C.hero = {}; C.focus = {}; C.zoom = {}; msg(""); renderAll(); };
 document.addEventListener("keydown", (e) => {
@@ -994,6 +1122,16 @@ document.addEventListener("keydown", (e) => {
 // ---------- files in ----------
 const pick = (e) => { addFiles(e.target.files); e.target.value = ""; };
 $("#dPick").onchange = pick; $("#dPickMore").onchange = pick;
+// "Make a carousel" in Edit Photos: the same photos, look and strength.
+window.addEventListener("dumpadd", async (e) => {
+  const { files, lookId, strength } = e.detail, same = (f) => `${f.name}|${f.size}|${f.lastModified}`;
+  if (K.opening) { msg("Opening your last carousel first…"); await K.opening; }
+  if (C.busy) { msg("Still working on the last thing. Try again in a moment."); return; }
+  const have = new Set(C.items.map((it) => same(it.file))), add = files.filter((f) => !have.has(same(f)));
+  if (C.items.length) remember();
+  set.lookId = lookId || ""; set.strength = strength; saveSet(); syncControls();
+  if (add.length) addFiles(add); else applyLook();
+});
 const zone = $("#dump");
 zone.addEventListener("dragover", (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); zone.classList.add("drag"); } });
 zone.addEventListener("dragleave", (e) => { if (e.target === zone || !zone.contains(e.relatedTarget)) zone.classList.remove("drag"); });
@@ -1029,12 +1167,12 @@ const Keep = (() => {
     put: (v) => tx("items", "readwrite", (s) => s.put(v)), del: (id) => tx("items", "readwrite", (s) => s.delete(id)),
   };
 })();
-const K = { on: false, saved: new Set(), last: "", timer: 0, running: null, full: false, note: "" };
+const K = { opening: null, on: false, saved: new Set(), last: "", timer: 0, running: null, full: false, note: "" };
 const toBlob = (cv) => new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error("Couldn't keep a preview."))), "image/jpeg", 0.92));
 
 function touched() {
   if (K.check) return;
-  K.check = setTimeout(() => { K.check = 0; if (!C.busy) sharer.check(snap()); }, 0); // after the change lands
+  K.check = setTimeout(() => { K.check = 0; if (!C.busy && sharer.check(snap())) msg(""); }, 0); // after the change lands
   clearTimeout(K.timer); K.timer = setTimeout(keepNow, 800);
 }
 async function keepNow() {
@@ -1091,8 +1229,10 @@ async function reopen() {
 // Only one tab keeps the carousel, so two tabs can't overwrite each other.
 async function startKeeping() {
   C.busy = true; updateButtons();
+  let opened; K.opening = new Promise((r) => { opened = r; });
   try { await reopen(); K.on = true; } catch { /* no storage here (a private window, say): it works, just isn't kept */ }
-  finally { C.busy = false; updateButtons(); }
+  finally { C.busy = false; K.opening = null; updateButtons(); opened(); }
+  if (C.items.length && !$("#dump").hidden && looks().length) applyLook();
 }
 syncControls(); updateUndo(); renderAll();
 if (navigator.locks) navigator.locks.request("dump-studio-carousel", { ifAvailable: true }, async (lock) => {
