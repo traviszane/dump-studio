@@ -37,6 +37,7 @@
     <button role="tab" data-view="about" aria-selected="false" aria-label="About"><span class="tab-long">About</span><span class="tab-short" aria-hidden="true">About</span></button>
   </nav>
 </header>
+<div id="away" class="away" role="status" hidden><span>Open in a newer tab, so changes here aren't kept.</span><button type="button" class="link" id="awayBtn">Use this tab</button></div>
 
 <main>
   <section id="edit" class="view" hidden>
@@ -76,9 +77,10 @@
           <button id="saveAll" class="ghost" disabled>Download all</button>
           <button id="shareAll" class="ghost" hidden>Save to Photos</button>
           <button id="toDump" class="ghost" disabled>Make a carousel</button>
+          <button class="link small eclear on-narrow" type="button" hidden>Start over</button>
         </div>
       </div>
-      <div class="msg-row"><p id="editMsg" class="msg" aria-live="polite"></p><button id="editStop" class="link small" type="button" hidden>Cancel</button></div>
+      <div class="msg-row"><p id="editMsg" class="msg" aria-live="polite"></p><button id="editStop" class="link small" type="button" hidden>Cancel</button><button class="link small eclear on-wide" type="button" hidden>Start over</button></div>
 
       <div class="strip-wrap">
         <div id="strip" class="strip"></div>
@@ -115,7 +117,7 @@
           <button id="dNext" class="nav" aria-label="Next slide">&#8250;</button>
           <button id="dPlay" class="ghost sm" hidden>Play</button>
         </div>
-        <p id="dHint" class="muted small hint"><span class="desk">Click a photo or video to swap it, move it, make it big or change what's in frame. Drag one onto a slide below to move it there.</span><span class="hand">Tap a photo to move, swap or crop it.</span></p>
+        <p id="dHint" class="muted small hint"><span class="desk">Click a photo or video to edit it. Drag it onto another to swap them, or onto a slide below to move it there.</span><span class="hand">Tap a photo to move, swap or crop it.</span></p>
         <div class="sstrip-wrap">
           <div id="sStrip" class="sstrip" aria-label="Slides"></div>
           <label class="add sadd">+ Add more<input id="dPickMore" type="file" accept="image/*,video/*" multiple class="sr"></label>

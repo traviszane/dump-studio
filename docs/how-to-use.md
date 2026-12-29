@@ -48,12 +48,24 @@ Edits can be cropped, straightened or turned: each edit is lined up with its ori
 the look is learned. If a pair can't be lined up, the page says which one.
 
 On a phone, the button at the top right saves: **Save to Photos** in Carousel, **Save all** in
-Edit Photos (**Save this photo** saves only the one you're looking at). Photos over 16.7
-megapixels are saved a little smaller there. **Make a carousel** in Edit Photos sends your photos
-and look to the Carousel tab.
+Edit Photos (**Save this photo** saves only the one you're looking at). It makes the files, then
+opens the share sheet, where **Save Images** puts them in your camera roll. If the phone needs a
+second tap for that, the button changes to **Ready. Tap to save**. Saving again without changes is
+instant. Photos over 16.7 megapixels are saved a little smaller there. On Android the files are
+downloaded instead (Carousel also has **Share instead**). On a Mac you get **Download**, and
+**AirDrop or share** where the browser can.
 
-**Save to Photos** makes the files, then the button changes to **Ready. Tap to
-save** if the phone needs a second tap to open its share sheet.
+In Edit Photos:
+
+- Swipe the photo (or use the arrow keys) to see the next one, and press and hold it to compare
+  with the original.
+- **Make a carousel** (**Add to carousel** once you have one) sends your photos and look to the
+  Carousel tab. Photos that are already there aren't added twice.
+- The **×** on a thumbnail takes that photo out of the list, and **Undo** in the message puts it back.
+- Your list is still there after a refresh or a closed tab. **Start over** empties it.
+
+Anything slow (reading photos, making slides, saving) shows its progress and has a **Cancel** button.
+Each tab has its own address, so a refresh stays where you were and Back goes to the last tab.
 
 ## Carousel maker
 
@@ -65,7 +77,10 @@ Instagram carousel of up to 20 slides:
   slide, and near-duplicates are never split up.
 - **Order:** by time, or **Color flow**, which walks from one palette to the next.
 - **Slides:** auto picks about 3 to 4 photos a slide; the slider sets your own count.
-  Slides stay even in size.
+  Slides stay even in size. **Even out automatically** goes
+  back to auto.
+- **Adding more:** **+ Add more** puts new photos in by date. Slides you changed by hand stay as
+  you left them, and photos you already have are skipped.
 - **Layouts:** mosaic, grid, polaroid, film strip and scrapbook, with gap, margin,
   rounded corners, a background (auto from the photos, a solid color or your palette)
   and an optional date caption from the camera date.
@@ -74,7 +89,8 @@ Instagram carousel of up to 20 slides:
   has no face detector, it guesses from skin tones and detail.
 - **Editing:** tap a photo for Swap, Make it big, move it to the slide before or
   after, Keep here, zoom and drag to reframe (pinch on a phone), or Remove. On a computer you can
-  drag a photo onto another to swap them, or onto a slide in the strip to move it.
+  drag a photo onto another to swap them, or onto a slide in the strip to move it, and use the
+  arrow keys to change slides.
   **Earlier** and **Later** move a whole slide.
   **Lock** keeps a slide as it is; **Shuffle** rebuilds the others. Undo and redo
   work for everything (Cmd-Z).
@@ -84,18 +100,20 @@ Instagram carousel of up to 20 slides:
 - **Videos:** each video is scored second by second (faces, motion, sharpness) and the
   best stretch is used. Its crop follows the subject and moves smoothly. Videos are
   spread across slides, at most an even share on each. **Play** shows a video slide
-  moving (without the look, so it stays smooth). **Video clips up to** sets the longest
+  moving, with your look on it. **Video clips up to** sets the longest
   clip, 2 to 60 seconds; every clip on a slide is trimmed to the shortest one there.
 - **Export:** photo slides are 1080 px wide JPGs at quality 95. Slides with video are
   looping MP4s (H.264, 30 fps, 60 s at most) with the look applied. Files are
   named 01 to 20 in posting order. On a phone, **Save to Photos** sends them to your camera roll.
-  Video slides are made in real time, so keep the tab open while it works.
+  A video slide takes a little longer to make than to watch, so keep the tab open while it works.
 - **Sound:** video slides keep their sound; if a slide has several videos you hear the biggest
   one that has any. Turn off **Keep the sound** for silent slides. Browsers that can't write AAC
   sound (Firefox, older Safari) make silent videos, and the page says so.
 - **Picking up later:** the photos, videos and layout are kept in this browser, so a refresh or
-  a closed tab doesn't lose them. **Start over** deletes them. Only one tab at a time keeps its
-  carousel, and very large batches may not fit (the page says so).
+  a closed tab doesn't lose them. **Start over** deletes them; **Bring back my last carousel**
+  undoes that until you close the page. If you open Dump Studio in a second tab, your work moves
+  there, and the first tab says so. Private tabs can't keep anything, and very large batches may
+  not fit (the page says so in both cases).
 
 Size is 4:5 (1080 x 1350) or 3:4 (1080 x 1440).
 

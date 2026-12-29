@@ -29,3 +29,13 @@ def test_browser_fit_matches_python(tmp_path):
     assert np.abs(js - py).max() < 1e-3
     assert checks["roundtrip"] < 1e-5
     assert checks["blend"] < 1e-6
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_fast_renderer_matches_the_plain_math():
+    out = subprocess.run(["node", str(ROOT / "browser/tests/render.test.js")],
+                         capture_output=True, text=True, timeout=120)
+    result = json.loads(out.stdout)
+    assert result["failed"] == [], result["failed"]
+    assert result["passed"] >= 8
+    assert out.returncode == 0

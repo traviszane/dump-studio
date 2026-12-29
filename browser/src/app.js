@@ -7,11 +7,12 @@ const WORK_SIDE = 1600;
 const PREVIEW_MAX = 1800;
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-/** Scroll a row sideways until `child` shows, with a bit of its neighbor. The page itself stays put. */
+/** Scroll a row (or a column) until `child` shows, with a bit of its neighbor. The page itself stays put. */
 function showIn(row, child, smooth = true) {
-  const a = row.getBoundingClientRect(), b = child.getBoundingClientRect(), pad = Math.min(30, a.width / 6);
-  const by = b.left < a.left + pad ? b.left - a.left - pad : b.right > a.right - pad ? b.right - a.right + pad : 0;
-  if (by) row.scrollBy({ left: by, behavior: smooth && !calm() ? "smooth" : "auto" });
+  const a = row.getBoundingClientRect(), b = child.getBoundingClientRect(), pad = 30;
+  const by = (lo, hi, from, to) => (lo < from + pad ? lo - from - pad : hi > to - pad ? hi - to + pad : 0);
+  const left = by(b.left, b.right, a.left, a.right), top = getComputedStyle(row).flexDirection === "column" ? by(b.top, b.bottom, a.top, a.bottom) : 0;
+  if (left || top) row.scrollBy({ left, top, behavior: smooth && !calm() ? "smooth" : "auto" });
 }
 /** Keep a phone's screen on while something long runs. Returns a function that lets it sleep again. */
 function stayAwake() {
@@ -85,20 +86,63 @@ function toFloat(data) {
 function fitSize(w, h, max) { const s = Math.min(1, max / Math.max(w, h)); return [Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))]; }
 
 // ---------- storage ----------
-const DB = (() => {
+/** Opens an IndexedDB database when first used. setup creates its stores. Returns run(store, mode, fn). */
+function database(name, setup) {
   let dbp = null;
   const open = () => dbp || (dbp = new Promise((res, rej) => {
-    try {
-      const r = indexedDB.open("dump-studio", 1);
-      r.onupgradeneeded = () => r.result.createObjectStore("looks", { keyPath: "id" });
-      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-    } catch (e) { rej(e); }
+    const r = indexedDB.open(name, 1);
+    r.onupgradeneeded = () => setup(r.result);
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   }));
-  const tx = async (mode, fn) => {
+  return async (store, mode, fn) => {
     const db = await open();
-    return new Promise((res, rej) => { const t = db.transaction("looks", mode), s = t.objectStore("looks"), r = fn(s); t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error); });
+    return new Promise((res, rej) => { const t = db.transaction(store, mode), r = fn(t.objectStore(store)); t.oncomplete = () => res(r && r.result); t.onerror = t.onabort = () => rej(t.error || (r && r.error) || new Error("Storage failed")); });
   };
-  return { all: () => tx("readonly", (s) => s.getAll()), put: (v) => tx("readwrite", (s) => s.put(v)), del: (id) => tx("readwrite", (s) => s.delete(id)) };
+}
+/** Where a tab keeps your work: the photos (items) and how they're set up (state). */
+function keeper(name) {
+  const run = database(name, (db) => { db.createObjectStore("items", { keyPath: "id" }); db.createObjectStore("state"); });
+  return {
+    state: () => run("state", "readonly", (s) => s.get("now")), setState: (v) => run("state", "readwrite", (s) => s.put(v, "now")),
+    ids: () => run("items", "readonly", (s) => s.getAllKeys()), item: (id) => run("items", "readonly", (s) => s.get(id)),
+    put: (v) => run("items", "readwrite", (s) => s.put(v)), del: (id) => run("items", "readwrite", (s) => s.delete(id)),
+  };
+}
+/**
+ * Only one tab keeps your work, or two would overwrite each other. The newest one gets it: it asks the other
+ * to save what it has and let go. Phones freeze old tabs, and a frozen one can't answer, so with no answer
+ * after a second it's taken. have() runs when this tab gets it; lost(asked) when a newer one does: asked, it
+ * may still save.
+ */
+function claim(name, have, lost) {
+  if (!navigator.locks) { have(); return; }
+  let letGo = null, got = false; // letGo is set while this tab has it
+  const hold = () => { got = true; return new Promise((r) => { letGo = r; have(); }); };
+  const gone = async (asked) => {
+    const go = letGo;
+    if (!go) return;
+    letGo = null; $("#away").hidden = false;
+    if (asked) line.postMessage("saving");
+    try { await lost(asked); } catch { /* it's the other tab's now */ }
+    go();
+  };
+  const late = new AbortController(), line = window.BroadcastChannel ? new BroadcastChannel(name) : null;
+  let wait = setTimeout(() => late.abort(), 1000);
+  if (line) {
+    line.onmessage = (e) => {
+      if (e.data === "mine") gone(true);
+      else if (!got) { clearTimeout(wait); wait = setTimeout(() => late.abort(), 30000); } // it's awake: give it time to save
+    };
+    line.postMessage("mine");
+  }
+  const ask = (how) => navigator.locks.request(name, how, () => { clearTimeout(wait); return hold(); });
+  ask({ signal: late.signal }).catch((e) => { if (got) throw e; return ask({ steal: true }); }).catch(() => (got ? gone(false) : have()));
+}
+$("#awayBtn").onclick = () => location.reload(); // the newest tab gets it, and a refreshed one is new
+
+const DB = (() => {
+  const run = database("dump-studio", (db) => db.createObjectStore("looks", { keyPath: "id" }));
+  return { all: () => run("looks", "readonly", (s) => s.getAll()), put: (v) => run("looks", "readwrite", (s) => s.put(v)), del: (id) => run("looks", "readwrite", (s) => s.delete(id)) };
 })();
 let storageOk = true;
 const memLooks = new Map();
@@ -443,10 +487,13 @@ function selectLook(id) {
   S.lookId = id;
   const look = curLook();
   S.strength = look ? look.strength : 1;
+  showLook();
+  refreshPreview();
+}
+function showLook() {
   $("#strength").value = Math.round(S.strength * 100);
   updateStrengthLabel();
   renderLookList();
-  refreshPreview();
 }
 
 function renameLook(look) {
@@ -588,18 +635,26 @@ function renderStrip() {
   $("#empty").hidden = S.photos.length > 0;
 }
 
+function noPhoto() { S.photoId = S.base = S.shown = null; const c = $("#view"); c.width = c.height = 0; }
 function removePhoto(id) {
   const at = S.photos.findIndex((x) => x.id === id), p = S.photos[at], was = S.photoId === id;
   if (!p || S.busy) return;
   S.photos.splice(at, 1);
   if (was) {
-    S.photoId = null; S.base = null; S.shown = null;
-    const c = $("#view"); c.width = c.height = 0;
+    noPhoto();
     if (S.photos.length) selectPhoto(S.photos[Math.min(at, S.photos.length - 1)].id);
   }
   renderStrip(); updateButtons();
   editNote(`Removed ${p.name}.`, () => { S.photos.splice(Math.min(at, S.photos.length), 0, p); selectPhoto(was ? id : S.photoId); updateButtons(); });
 }
+
+const clears = document.querySelectorAll(".eclear"); // one for each layout
+const clearAll = () => {
+  const photos = S.photos, id = S.photoId;
+  S.photos = []; noPhoto(); renderStrip(); updateButtons();
+  editNote(`Cleared ${photos.length} photo${photos.length === 1 ? "" : "s"}.`, () => { S.photos = [...photos, ...S.photos]; selectPhoto(id); updateButtons(); });
+};
+clears.forEach((b) => (b.onclick = clearAll));
 
 /** The photo before or after this one. */
 function stepPhoto(d) { const p = S.photos[S.photos.indexOf(curPhoto()) + d]; if (p) selectPhoto(p.id); }
@@ -620,6 +675,7 @@ async function selectPhoto(id) {
 
 let renderTicket = 0, rendering = false, again = false;
 async function refreshPreview() {
+  keepSoon();
   if ([sharer.check(shareKey()), oneSharer.check(oneKey())].includes(true)) editMsg("");
   if (!S.base) return;
   if (rendering) { again = true; return; }
@@ -694,11 +750,13 @@ function updateButtons() {
   sh.hidden = PHONE ? !has : !canShareFiles();
   sh.disabled = !has || busy;
   $("#toDump").disabled = !has || busy;
+  clears.forEach((b) => (b.hidden = !has || busy));
   $("#toDump").textContent = S.inCarousel ? "Add to carousel" : "Make a carousel";
   document.body.classList.toggle("phone", PHONE);
   for (const n of document.querySelectorAll("#edit .looks, #edit .strength, #edit .strip-wrap")) n.inert = busy;
   $("#editStop").hidden = !busy; $("#editStop").disabled = S.stop; $("#editStop").textContent = S.stop ? "Stopping…" : "Cancel";
   sharer.check(shareKey()); oneSharer.check(oneKey()); sharer.draw(); if (PHONE) oneSharer.draw();
+  keepSoon();
 }
 $("#editStop").onclick = () => { S.stop = true; updateButtons(); };
 const sharer = makeSharer($("#shareAll"), () => (!PHONE ? (MAC ? "AirDrop or share" : "Share") : S.photos.length > 1 ? `Save all ${S.photos.length}` : toPhotos() ? "Save to Photos" : "Save photo"), "Ready. Tap to save");
@@ -770,6 +828,50 @@ $("#toDump").onclick = () => {
 
 $("#pickPhotos").onchange = (e) => { addPhotos(e.target.files); e.target.value = ""; };
 $("#pickMore").onchange = (e) => { addPhotos(e.target.files); e.target.value = ""; };
+
+// ---------- keeping the photos ----------
+// As in the carousel, a refresh doesn't lose your work, and neither does a phone that clears the tab
+// while you're in another app. The copies are in this browser's own storage; "Start over" deletes them.
+const EK = { store: keeper("dump-studio-edit"), on: false, away: false, saved: new Set(), last: "", timer: 0, busy: false };
+const editState = () => JSON.stringify({ ids: S.photos.map((p) => p.id), photoId: S.photoId, lookId: S.lookId, strength: S.strength });
+function keepSoon() { if (EK.on) { clearTimeout(EK.timer); EK.timer = setTimeout(keepPhotos, 800); } }
+async function keepPhotos() {
+  const now = editState();
+  if (!EK.on || EK.busy || now === EK.last) return;
+  EK.busy = true;
+  try { // photos first, then the list that uses them, then clear out what's no longer used
+    const photos = S.photos.slice(), want = new Set(photos.map((p) => p.id));
+    for (const p of photos) if (EK.on && !EK.saved.has(p.id)) { await EK.store.put(p); EK.saved.add(p.id); }
+    if (EK.on) { await EK.store.setState(now); EK.last = now; }
+    for (const id of [...EK.saved]) if (EK.on && !want.has(id)) { await EK.store.del(id); EK.saved.delete(id); }
+  } catch { EK.on = false; /* a private tab, or no room: it works, it just isn't kept */ }
+  EK.busy = false;
+  if (editState() !== EK.last) keepSoon();
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") keepPhotos(); });
+async function reopenPhotos() {
+  try {
+    const was = await EK.store.state(), got = [];
+    EK.saved = new Set(await EK.store.ids());
+    if (was) {
+      const o = JSON.parse(was);
+      for (const id of o.ids) if (EK.saved.has(id)) got.push(await EK.store.item(id));
+      if (got.length) {
+        S.photos = [...got, ...S.photos];
+        if (S.looks.some((l) => l.id === o.lookId)) { S.lookId = o.lookId; S.strength = num(o.strength, 0, MAX_STRENGTH / 100) ?? 1; showLook(); }
+        const id = S.photoId || (got.some((p) => p.id === o.photoId) ? o.photoId : got[0].id);
+        if ($("#edit").hidden) S.photoId = id; else selectPhoto(id); // opened when you get to the tab
+        renderStrip();
+      }
+    }
+    EK.on = !EK.away; updateButtons();
+  } catch { /* no storage here */ }
+}
+const startKeeping = () => claim("dump-studio-edit", reopenPhotos, async (asked) => {
+  EK.away = true;
+  if (asked) { while (EK.busy) await new Promise((r) => setTimeout(r, 30)); await keepPhotos(); }
+  EK.on = false;
+});
 
 // ---------- tabs ----------
 // Each tab has its own address, so a refresh stays on it and Back returns to the last one.
@@ -929,8 +1031,12 @@ function renderPairs() {
 const pairReady = (p) => !!(p.orig && p.edit);
 const sameShape = (p) => Math.abs(p.orig.w / p.orig.h - p.edit.w / p.edit.h) <= 0.01;
 
-function learnMsg(t, err = false) { const m = $("#learnMsg"); m.textContent = t || ""; m.classList.toggle("err", !!err); }
-function progress(text, frac) { $("#progress").hidden = false; $("#progText").textContent = text; $("#progBar").style.width = Math.round(frac * 100) + "%"; }
+const intoView = (n, block = "nearest") => n.scrollIntoView({ block, behavior: calm() ? "auto" : "smooth" });
+function learnMsg(t, err = false) { const m = $("#learnMsg"); m.textContent = t || ""; m.classList.toggle("err", !!err); if (err) intoView(m); }
+function progress(text, frac) {
+  if ($("#progress").hidden) { $("#progress").hidden = false; intoView($("#progress")); }
+  $("#progText").textContent = text; $("#progBar").style.width = Math.round(frac * 100) + "%";
+}
 
 /** A photo's luma at up to `side` px, for lining up and matching. */
 function lumaOf(rec, side) {
@@ -1035,8 +1141,8 @@ async function showResult() {
     card.append(imgs, cap);
     box.append(card);
   }
-  $("#result").hidden = false;
-  $("#result").scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" });
+  $("#progress").hidden = true; $("#result").hidden = false;
+  intoView($("#result"), "start");
   if (!PHONE) $("#lookName").focus({ preventScroll: true }); // on a phone that would open the keyboard over the result
 }
 
@@ -1055,7 +1161,7 @@ $("#pickPairs").onchange = (e) => { addPairFiles(e.target.files); e.target.value
 
 // ---------- for the carousel maker (carousel.js) ----------
 window.DumpApp = {
-  el, canvas, ctx2d, fitSize, loadImage, closeImage, saveFile, canShareFiles, toPhotos, makeSharer, PHONE, MAC, renderImageData, stayAwake, showIn, calm, drops,
+  el, canvas, ctx2d, fitSize, loadImage, closeImage, saveFile, canShareFiles, toPhotos, makeSharer, keeper, claim, PHONE, MAC, renderImageData, stayAwake, showIn, calm, drops,
   looks: () => S.looks, curLookId: () => S.lookId, inCarousel: (n) => { S.inCarousel = n; $("#toDump").textContent = n ? "Add to carousel" : "Make a carousel"; },
 };
 
@@ -1067,6 +1173,7 @@ window.DumpApp = {
   renderLookList(); renderPairs(); renderStrip(); updateButtons();
   selectLook(S.looks[0] ? S.looks[0].id : null);
   showView(viewAt()); // the looks are here now, so the carousel can use them
+  startKeeping();
   if (onSiteHost() && (await loadLibrary())) renderLookList(); // shows "Share to the library"
 })();
 }

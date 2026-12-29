@@ -37,20 +37,6 @@ push at every stopping point.
   exists only in the browser version (photos, videos, sound, autosave); the Mac app's Dump
   Builder tab links to it on purpose, so don't build a second one.
 
-## In progress: branch `fix/seamless-ux` (2026-12-28)
-
-Not merged and not live yet. Done: faster, smooth video slides; phone layout that fits one screen;
-Cancel, Undo and "Bring back my last carousel"; adding photos keeps hand-changed slides; HEIC dates and
-time zones; tab addresses. Left to do before merging:
-
-- Retest in the browser: Edit Photos and Create a Look on a computer, phones on their side, tablets,
-  Android saving, reopening a kept carousel, a closed or refused share sheet, Chrome.
-- Check memory with 100+ photos on an iPhone (two 640 px canvases per photo), and fall back to the kept
-  copy in IndexedDB if iOS clears a picked file.
-- Add a test that `renderRGBA` in `core.js` equals `lookup()` plus the vignette and grain math.
-- Update `docs/how-to-use.md` and "Key algorithms" below. Video slides step by seeking each frame
-  (`firstFrame`, `seekTo`), because playing and pausing overshoots by up to three frames in Safari.
-
 ## How to run
 
 Needs Python 3.11+, Node 20+, ffmpeg (`brew install ffmpeg`) and `make`.
@@ -78,7 +64,7 @@ Make a synthetic demo pair: `.venv/bin/python -m dump_studio.synth ~/Desktop/pai
 | `src/dump_studio/looks/` | Look Lab: `align`, `lut_fit`, `fit` (pipeline), `effects` (grain/vignette), `approx`, `cube`, `color`, `store`, `apply` |
 | `src/dump_studio/dump/` | Dump Builder (analysis, distribution, layouts, render, export) |
 | `src/dump_studio/synth.py` | Procedural test photo + known "VSCO-like" look (tests and demos) |
-| `browser/` | One-file web version: `core.js` (LUT fit, port of `looks/`), `align.js` (lines up cropped or rotated edits; tested by `tests/test_browser_align.py`), `dump.js` (carousel planning and layouts, Node-tested in `browser/tests/dump.test.js`), `mp4.js` (BT.709 frame conversion and MP4 writer for video slides with AAC sound, tested in `browser/tests/mp4.test.js`), `app.js` + `carousel.js` (UI; `app.js` also has the library, sharing and `#admin`); `build.py` makes `dist/index.html` |
+| `browser/` | One-file web version: `core.js` (LUT fit, port of `looks/`; its fast `renderRGBA` is held to the plain math by `browser/tests/render.test.js`), `align.js` (lines up cropped or rotated edits; tested by `tests/test_browser_align.py`), `dump.js` (carousel planning and layouts, Node-tested in `browser/tests/dump.test.js`), `mp4.js` (BT.709 frame conversion and MP4 writer for video slides with AAC sound, tested in `browser/tests/mp4.test.js`), `app.js` + `carousel.js` (UI; `app.js` also has the library, sharing and `#admin`); `build.py` makes `dist/index.html` |
 | `web/` | Svelte + Vite UI source; builds to `src/dump_studio/static/` (gitignored) |
 | `tests/` | pytest suite; offline; never reads real photos |
 | `docs/how-to-use.md` | End-user guide |
@@ -125,14 +111,28 @@ User data lives **outside the repo** in `~/Pictures/Dump Studio/` (`Looks/`, `Pr
   (larger ones if unsure), then patch correlation across the frame refines it to an affine. A
   pair is accepted only if 30+ patches agree or 20+ features do.
 - **Browser sharing** (`makeSharer` in `app.js`): phones allow the share sheet only right after a
-  tap, so finished files are kept and the next tap shares them with nothing awaited first.
-- **Browser phone layout** (`style.css`, 860 px and under): the slide, the slide strip and one group
-  of settings (`#dPanels`) fit on one screen; undo, redo and Save sit in the header. On touch
-  devices (`PHONE` in `app.js`) Save means the share sheet, and photos over 16.7 megapixels are
-  scaled to fit because phone canvases can't be bigger. Edit Photos keeps files and small
-  thumbnails, never opened full-size photos, so a big batch doesn't run a phone out of memory.
-- **Browser autosave** (`Keep` in `carousel.js`): items and layout go to IndexedDB
-  `dump-studio-carousel`; a Web Lock lets only one tab write.
+  tap, so finished files are kept and the next tap shares them with nothing awaited first. The files
+  are good until something on the slides changes. iPhones share, Android downloads, and a phone that
+  can't share that many files at once downloads them.
+- **Browser layout** (`style.css`): at 860 px and under, the slide, the slide strip and one group of
+  settings (`#dPanels`) fit on one screen; undo, redo and Save sit in the header; messages lie over
+  the slide so nothing jumps. Phones on their side (480 px high or less) get two columns with the
+  tabs in the header, and short phones (iPhone SE) get smaller thumbnails. On a computer everything
+  fits the window without scrolling, and picking a photo must not move the strip.
+- **Browser phone memory**: iPhones give a page a few hundred MB of canvas and then draw nothing. On
+  touch devices (`PHONE` in `app.js`) photos over 16.7 megapixels are saved smaller, carousel
+  previews share a pixel budget (`PREVIEW_ROOM`, `previewSide`, `tidy` in `carousel.js`), and Edit
+  Photos keeps files and small thumbnails, never opened full-size photos.
+- **Browser autosave** (`keeper` and `claim` in `app.js`): the carousel goes to IndexedDB
+  `dump-studio-carousel` and the Edit Photos list to `dump-studio-edit`. Only one tab writes: the
+  newest asks the other to save and let go (BroadcastChannel), and takes the Web Lock after a second
+  if it's frozen, as old tabs on phones are.
+- **Browser video slides** (`firstFrame`, `seekTo` in `carousel.js`): each frame is reached by
+  seeking. Playing and pausing overshoots by up to three frames in Safari.
+- **Browser look rendering** (`renderRGBA` in `core.js`): grain is kept for the last few sizes and the
+  lookup is written out, because it runs on every video frame. `lookup()` is the plain version.
+- **Browser photo order** (`photoTime` in `carousel.js`, `exifTime` in `dump.js`): the camera's date
+  with its UTC offset, from JPEG, PNG and HEIC; the file's date only when there is none.
 - **Video looks** (`media/video.py`): HDR→SDR is folded into the LUT (65³) so ffmpeg `lut3d`
   does everything; vignette via a 16-bit mask + `blend`, grain via a looped grain clip +
   `grainmerge`. Audio copied, metadata kept.

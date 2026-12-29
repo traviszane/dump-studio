@@ -18,7 +18,7 @@ const saveSet = () => { try { localStorage.setItem(KEY, JSON.stringify(set)); } 
 
 const C = {
   all: new Map(), items: [], slides: [], pinned: {}, focus: {}, zoom: {}, hero: {}, seed: 0,
-  sel: null, swap: false, cur: 0, busy: false, stop: false, done: null, play: null, looked: new Map(), lookKey: "", layouts: new Map(), crops: new Map(),
+  sel: null, over: null, swap: false, cur: 0, busy: false, stop: false, done: null, play: null, looked: new Map(), lookKey: "", layouts: new Map(), crops: new Map(),
 };
 const hist = [], fut = [];
 const item = (id) => C.all.get(id);
@@ -41,16 +41,21 @@ function restore(s) {
   const lookChanged = o.set.lookId !== set.lookId || o.set.strength !== set.strength, clipChanged = o.set.clip !== set.clip;
   set = o.set;
   if (clipChanged) { for (const it of C.all.values()) if (it.video) setClip(it); C.crops.clear(); } saveSet(); syncControls(); C.sel = null; C.swap = false;
-  if (lookChanged) applyLook(); else renderAll();
+  if (lookChanged || (curLook() && C.items.some((it) => !C.looked.has(it.id)))) applyLook(); else renderAll();
   if (C.slides.length && go !== C.cur) goTo(go);
 }
-function remember() { stopPlay(); if (!C.busy) msg(""); touched(); hist.push(snap()); if (hist.length > 100) hist.shift(); fut.length = 0; updateUndo(); }
+/** Call before a change. was: how things stood, if part of the change is already made. */
+function remember(was) { stopPlay(); if (!C.busy) msg(""); touched(); hist.push(was || snap()); if (hist.length > 100) hist.shift(); fut.length = 0; updateUndo(); }
 function undo() { if (!hist.length || C.busy) return; msg(""); fut.push(snap()); restore(hist.pop()); updateUndo(); }
 function redo() { if (!fut.length || C.busy) return; msg(""); hist.push(snap()); restore(fut.pop()); updateUndo(); }
 function updateUndo() {
   $("#dUndo").disabled = !hist.length || C.busy; $("#dRedo").disabled = !fut.length || C.busy;
-  // after "Start over" the toolbar is gone, so the way back is under the pick button
-  $("#dBack").hidden = C.busy || !!C.slides.length || !hist.length || !JSON.parse(hist[hist.length - 1]).items.length;
+  $("#dBack").hidden = C.busy || !wayBack();
+}
+/** With no slides (after "Start over", or undoing the first photos) the toolbar is gone too, so a button brings them back. */
+function wayBack() {
+  const some = (steps) => steps.length > 0 && JSON.parse(steps[steps.length - 1]).items.length > 0;
+  return C.slides.length ? null : some(fut) ? redo : some(hist) ? undo : null;
 }
 /** These slides were changed by hand, so adding more photos leaves them alone. */
 const mark = (...at) => at.forEach((i) => { if (C.slides[i]) C.slides[i].edited = true; });
@@ -75,6 +80,43 @@ function checkStop() { if (C.stop) throw Object.assign(new Error("Stopped."), { 
 document.querySelectorAll(".dstop").forEach((b) => (b.onclick = () => { C.stop = true; updateButtons(); }));
 function loading(frac) { $("#dLoad").hidden = frac == null; $("#dPickBtn").hidden = frac != null; $("#dLoadBar").style.width = Math.round((frac || 0) * 100) + "%"; }
 const tick = () => new Promise((r) => setTimeout(r, 0));
+
+// ---------- previews ----------
+// Each photo keeps two small previews: as it is, and with the look on. An iPhone lets a page hold
+// about 384 MB of canvas in all and then gives out blank ones, so in a big batch each gets smaller.
+const PREVIEW_ROOM = A.PHONE ? 25e6 : 75e6; // pixels, for one of the two sets
+const previewSide = (n) => Math.min(B.DUMP.proxyLongEdge, Math.floor(Math.sqrt(PREVIEW_ROOM / 0.75 / Math.max(1, n))));
+function shrink(cv, side) {
+  if (Math.max(cv.width, cv.height) * 0.9 <= side) return cv;
+  const [w, h] = A.fitSize(cv.width, cv.height, side), c = A.canvas(w, h), g = A.ctx2d(c);
+  g.imageSmoothingQuality = "high"; g.drawImage(cv, 0, 0, w, h);
+  cv.width = cv.height = 0; // lets go of the memory now
+  return c;
+}
+/** Let go of photos that aren't in the carousel or in reach of undo. If there are still too many, the oldest undo steps go. */
+function tidy() {
+  const now = new Set(C.items.map((it) => it.id)), steps = hist.map((s) => JSON.parse(s).items), next = fut.flatMap((s) => JSON.parse(s).items);
+  for (;;) {
+    const used = new Set([...now, ...next, ...steps.flat()]);
+    let px = 0;
+    for (const [id, it] of C.all) if (used.has(id)) px += it.proxy.width * it.proxy.height; else { it.proxy.width = it.proxy.height = 0; C.all.delete(id); C.looked.delete(id); }
+    if (px <= PREVIEW_ROOM) return;
+    for (const id of [...C.looked.keys()]) if (!now.has(id)) C.looked.delete(id);
+    if (px <= 1.4 * PREVIEW_ROOM || !steps.length) return;
+    steps.shift(); hist.shift();
+  }
+}
+/**
+ * A photo's or video's file. If it was moved or deleted since it was picked, the copy kept in this
+ * browser stands in. Safari can't read that copy until the page is loaded again.
+ */
+async function fileOf(it) {
+  const there = (f) => f.slice(0, 1).arrayBuffer().then(() => true, () => false);
+  if (await there(it.file)) return it.file;
+  const kept = await Keep.item(it.id).catch(() => null);
+  if (kept && (await there(kept.file))) return (it.file = kept.file);
+  throw new Error(`${it.name} was moved or deleted after you added it. ${kept ? "This browser kept a copy: refresh the page, then try again." : "Remove it from the slide, or add it again."}`);
+}
 
 // ---------- adding photos ----------
 let faceDetector = null;
@@ -220,7 +262,7 @@ function countText(items) {
 }
 
 const fileKey = (f) => `${f.name}|${f.size}`;
-async function addFiles(list) {
+async function addFiles(list, was) {
   list = [...list]; // the file input is cleared right after this
   if (K.opening) { msg("Opening your last carousel first…"); await K.opening; }
   while (C.busy) await C.done;
@@ -244,8 +286,10 @@ async function addFiles(list) {
       if (i % 4 === 3) await tick();
     }
     if (fresh.length) {
-      remember();
+      remember(was);
       C.items = [...C.items, ...fresh];
+      const side = previewSide(C.items.length);
+      for (const it of C.items) { const l = C.looked.get(it.id); it.proxy = shrink(it.proxy, side); if (l) l.cv = shrink(l.cv, side); }
       const scores = B.scoreItems(C.items);
       C.items.forEach((it, i) => { it.score = scores[i]; });
       const { keep, room } = B.slidesToKeep(C.slides, C.items.length), held = new Set(keep.flatMap((s) => s.ids)), free = C.items.filter((it) => !held.has(it.id));
@@ -254,7 +298,7 @@ async function addFiles(list) {
         left = free.length - fits.size; limit = held.size + room;
         C.items = C.items.filter((it) => held.has(it.id) || fits.has(it.id));
       }
-      regenerate(true);
+      regenerate(true); tidy();
       kept = C.slides.filter((s) => s.edited).length;
       const isNew = new Set(fresh.map((it) => it.id)), at = C.slides.findIndex((s) => s.ids.some((id) => isNew.has(id)));
       if (had && at >= 0) goTo(at, true);
@@ -412,13 +456,15 @@ function previewSrc(cell, it) {
   return { img, sx: c.x * img.width, sy: c.y * img.height, sw: c.w * img.width, sh: c.h * img.height };
 }
 
+/** The line around the photo you picked, or the one you're about to drop another on. */
 function outline(g, i, k) {
-  if (!C.sel || C.sel.slide !== i) return;
-  const L = layoutFor(i), s = C.slides[i], cell = L.cells.find((c) => s.ids[c.i] === C.sel.id);
+  const at = C.over || C.sel;
+  if (!at || at.slide !== i) return;
+  const L = layoutFor(i), s = C.slides[i], cell = L.cells.find((c) => s.ids[c.i] === at.id);
   if (!cell) return;
   g.save(); g.setTransform(k, 0, 0, k, 0, 0);
   if (cell.rot) { g.translate(cell.cx, cell.cy); g.rotate(cell.rot); g.translate(-cell.cx, -cell.cy); }
-  g.lineWidth = 6; g.strokeStyle = "#ff6a3d"; if (C.swap) g.setLineDash([18, 12]);
+  g.lineWidth = 6; g.strokeStyle = "#ff6a3d"; if (C.swap || C.over) g.setLineDash([18, 12]);
   rr(g, cell.x - 3, cell.y - 3, cell.w + 6, cell.h + 6, cellRadius(cell) + 3); g.stroke();
   g.restore();
 }
@@ -663,6 +709,18 @@ $("#lockSlide").onclick = $("#dLock2").onclick = () => {
   note(s.locked ? `Slide ${C.cur + 1} is locked. Shuffling and adding photos leave it alone.` : `Slide ${C.cur + 1} is unlocked.`);
 };
 
+/** A small copy of the photo that follows the mouse while you drag it. */
+let ghost = null;
+function dragGhost(id, cell, x, y) {
+  if (id && !ghost) {
+    const p = previewSrc(cell, item(id)), [w, h] = A.fitSize(cell.w, cell.h, 120);
+    ghost = A.canvas(w * 2, h * 2); ghost.className = "carried"; ghost.style.width = w + "px";
+    ghost.getContext("2d").drawImage(p.img, p.sx, p.sy, p.sw, p.sh, 0, 0, w * 2, h * 2);
+    document.body.append(ghost);
+  } else if (!id && ghost) { ghost.remove(); ghost = null; }
+  if (ghost) { ghost.style.left = x + "px"; ghost.style.top = y + "px"; }
+}
+
 function bindCanvas(cv, i) {
   let drag = null, pinch = null;
   const fingers = new Map(), gap = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
@@ -714,8 +772,10 @@ function bindCanvas(cv, i) {
     } else if (drag.mode === "move") {
       drag.moved = true; cv.style.cursor = "grabbing";
       document.querySelectorAll(".sthumb.drop").forEach((n) => n.classList.remove("drop"));
-      const t = document.elementFromPoint(e.clientX, e.clientY), th = t && t.closest(".sthumb");
+      dragGhost(drag.h.id, drag.h.cell, e.clientX, e.clientY);
+      const t = document.elementFromPoint(e.clientX, e.clientY), th = t && t.closest(".sthumb"), h2 = t === cv && hit(i, ...pt(e)), on = h2 && h2.id !== drag.h.id ? h2.id : null;
       if (th) th.classList.add("drop");
+      if (on !== (C.over ? C.over.id : null)) { C.over = on && { slide: i, id: on }; drawPreview(i); }
     } else drag.moved = true;
   });
   const end = (e) => {
@@ -723,6 +783,7 @@ function bindCanvas(cv, i) {
     if (pinch) { if (!fingers.size) { pinch = null; drawPreview(i); updateTool(); } return; }
     if (!drag || drag.id !== e.pointerId) return;
     const d = drag; drag = null; cv.style.cursor = "";
+    dragGhost(null); if (C.over) { C.over = null; drawPreview(i); }
     document.querySelectorAll(".sthumb.drop").forEach((n) => n.classList.remove("drop"));
     if (d.mode === "focus" && d.moved) updateTool();
     if (e.type === "pointercancel") return;
@@ -751,8 +812,9 @@ function bindCanvas(cv, i) {
 function looks() { return A.looks(); }
 function curLook() { return looks().find((l) => l.id === set.lookId) || null; }
 
+let passes = 0;
 async function applyLook(quiet = false) {
-  const look = curLook(), key = look ? `${look.id}|${set.strength}` : "";
+  const look = curLook(), key = look ? `${look.id}|${set.strength}` : "", pass = ++passes, over = () => pass !== passes || C.lookKey !== key;
   C.lookKey = key;
   if (!look) C.looked.clear();
   renderAll();
@@ -761,18 +823,18 @@ async function applyLook(quiet = false) {
   const here = new Set(C.slides[C.cur] ? C.slides[C.cur].ids : []);
   const todo = C.items.filter((it) => (C.looked.get(it.id) || {}).key !== key).sort((a, b) => here.has(b.id) - here.has(a.id));
   for (let i = 0; i < todo.length; i++) {
-    if (C.lookKey !== key) return;
+    if (over()) return;
     const it = todo[i];
     if (!quiet || i % 8 === 0) msg(`Putting ${look.name} on your photos (${i + 1} of ${todo.length})…`);
     try {
       const cv = await lookOn(it, look, set.strength);
-      if (C.lookKey !== key) return;
+      if (over()) return;
       C.looked.set(it.id, { cv, key });
     } catch (e) { msg("Couldn't put the look on: " + ((e && e.message) || e), true); return; }
     if (i === here.size - 1) drawPreview(C.cur);
     if (i % 6 === 5) { const p = where(it.id); if (p) drawPreview(p[0]); }
   }
-  if (C.lookKey === key) { msg(""); C.slides.forEach((_, i) => drawPreview(i)); }
+  if (!over()) { msg(""); C.slides.forEach((_, i) => drawPreview(i)); }
 }
 
 async function lookOn(it, look, strength) {
@@ -849,7 +911,7 @@ async function startPlay(i) {
   C.play = P; updateBar();
   try {
     for (const it of vids) {
-      const o = await openVideo(it.file);
+      const o = await openVideo(await fileOf(it));
       if (C.play !== P) { closeVideo(o); return; }
       P.open.set(it.id, o);
       await seekTo(o.v, it.clip.start);
@@ -908,10 +970,10 @@ async function stillCell(it, cell, look) {
   const tmp = A.canvas(cw, ch), g = A.ctx2d(tmp);
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
   if (it.video) {
-    const o = await openVideo(it.file);
+    const o = await openVideo(await fileOf(it));
     try { await seekTo(o.v, it.posterT); g.drawImage(o.v, c.x * o.w, c.y * o.h, c.w * o.w, c.h * o.h, 0, 0, cw, ch); } finally { closeVideo(o); }
   } else {
-    const im = await A.loadImage(it.file);
+    const im = await A.loadImage(await fileOf(it));
     g.drawImage(im.im, c.x * im.w, c.y * im.h, c.w * im.w, c.h * im.h, 0, 0, cw, ch);
     closeImage(im);
   }
@@ -1021,7 +1083,7 @@ async function slideSound(i, L, len) {
   if (!set.sound || !(await canEncodeSound())) return null;
   const s = C.slides[i], vids = L.cells.map((c) => ({ it: item(s.ids[c.i]), area: c.w * c.h })).filter((x) => x.it.video).sort((a, b) => b.area - a.area);
   for (const { it } of vids) {
-    const pcm = await readSound(it.file, it.clip.start, len);
+    const pcm = await readSound(await fileOf(it), it.clip.start, len);
     if (pcm && pcm[0].some((v) => Math.abs(v) > 1e-4)) { try { return await encodeSound(pcm); } catch { return null; } }
   }
   return null;
@@ -1037,7 +1099,7 @@ async function videoSlide(i, look, progress) {
     for (const cell of L.cells) {
       const it = item(s.ids[cell.i]);
       if (!it.video) { still.set(cell, await stillCell(it, cell, look)); continue; }
-      const o = await openVideo(it.file), cw = Math.max(1, Math.round(cell.w)), ch = Math.max(1, Math.round(cell.h));
+      const o = await openVideo(await fileOf(it)), cw = Math.max(1, Math.round(cell.w)), ch = Math.max(1, Math.round(cell.h));
       vids.push({ cell, it, o, cw, ch, raw: A.canvas(cw, ch), tmp: look ? A.canvas(cw, ch) : null });
       vids[vids.length - 1].from = await firstFrame(o.v, it.clip.start);
     }
@@ -1256,7 +1318,7 @@ $("#dStrength").addEventListener("dblclick", () => { remember(); set.strength = 
 
 $("#dShuffle").onclick = $("#dShuffle2").onclick = () => { if (C.busy) return; remember(); C.seed = 1 + Math.floor(Math.random() * 1e6); C.sel = null; relayout("Shuffled. Lock a slide to keep it as it is."); };
 $("#dUndo").onclick = undo;
-$("#dRedo").onclick = redo; $("#dBack").onclick = undo;
+$("#dRedo").onclick = redo; $("#dBack").onclick = () => { const go = wayBack(); if (go) go(); };
 $("#dExport").onclick = () => exportSlides("save");
 $("#dFiles").onclick = () => exportSlides(mainWay() === "share" ? "save" : "share");
 $("#dShare").onclick = () => exportSlides(mainWay());
@@ -1279,10 +1341,12 @@ window.addEventListener("dumpadd", async (e) => {
   const { files, lookId, strength } = e.detail;
   if (K.opening) { msg("Opening your last carousel first…"); await K.opening; }
   while (C.busy) await C.done;
-  const have = new Set(C.items.map((it) => fileKey(it.file))), add = files.filter((f) => !have.has(fileKey(f)));
-  if (C.items.length) remember();
+  const was = snap(), have = new Set(C.items.map((it) => fileKey(it.file))), add = files.filter((f) => !have.has(fileKey(f)));
   set.lookId = lookId || ""; set.strength = strength; saveSet(); syncControls();
-  if (add.length) addFiles(add); else applyLook();
+  if (add.length) { addFiles(add, was); return; }
+  if (snap() !== was) remember(was);
+  await applyLook();
+  note("Those are already in your carousel, and it has the look you picked.");
 });
 A.drops.dump = [$("#dump"), addFiles];
 
@@ -1302,24 +1366,8 @@ window.addEventListener("beforeunload", (e) => { if (C.busy && C.canStop) e.prev
 // ---------- keeping the carousel ----------
 // The photos, videos and layout are copied into this browser's own storage (IndexedDB), so a
 // refresh or a closed tab doesn't lose the work. Nothing is uploaded; "Start over" deletes it.
-const Keep = (() => {
-  let dbp = null;
-  const open = () => dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open("dump-studio-carousel", 1);
-    r.onupgradeneeded = () => { r.result.createObjectStore("items", { keyPath: "id" }); r.result.createObjectStore("state"); };
-    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-  }));
-  const tx = async (store, mode, fn) => {
-    const db = await open();
-    return new Promise((res, rej) => { const t = db.transaction(store, mode), r = fn(t.objectStore(store)); t.oncomplete = () => res(r && r.result); t.onerror = t.onabort = () => rej(t.error || (r && r.error) || new Error("Storage failed")); });
-  };
-  return {
-    state: () => tx("state", "readonly", (s) => s.get("now")), setState: (v) => tx("state", "readwrite", (s) => s.put(v, "now")),
-    ids: () => tx("items", "readonly", (s) => s.getAllKeys()), item: (id) => tx("items", "readonly", (s) => s.get(id)),
-    put: (v) => tx("items", "readwrite", (s) => s.put(v)), del: (id) => tx("items", "readwrite", (s) => s.delete(id)),
-  };
-})();
-const K = { opening: null, on: false, saved: new Set(), last: "", timer: 0, running: null, full: false, note: "" };
+const Keep = A.keeper("dump-studio-carousel");
+const K = { opening: null, on: false, away: false, saved: new Set(), last: "", cur: 0, timer: 0, running: null, full: false, note: "" };
 const toBlob = (cv) => new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error("Couldn't keep a preview."))), "image/jpeg", 0.92));
 
 function touched() {
@@ -1331,16 +1379,16 @@ async function keepNow() {
   if (!K.on || K.running) return;
   if (C.busy) { K.timer = setTimeout(keepNow, 800); return; }
   const now = snap();
-  if (now === K.last) return;
+  if (now === K.last && C.cur === K.cur) return;
   K.running = (async () => {
     const items = C.items.slice(), want = new Set(items.map((it) => it.id));
     // photos first, then the layout that uses them, then clear out what's no longer used
-    for (const it of items) if (!K.saved.has(it.id)) {
+    for (const it of items) if (K.on && !K.saved.has(it.id)) {
       const { proxy, ...rest } = it;
       await Keep.put({ ...rest, proxyBlob: await toBlob(proxy) }); K.saved.add(it.id);
     }
-    await Keep.setState({ v: 1, snap: now, cur: C.cur }); K.last = now;
-    for (const id of [...K.saved]) if (!want.has(id)) { await Keep.del(id); K.saved.delete(id); }
+    const cur = C.cur; if (K.on) { await Keep.setState({ v: 1, snap: now, cur }); K.last = now; K.cur = cur; }
+    for (const id of [...K.saved]) if (K.on && !want.has(id)) { await Keep.del(id); K.saved.delete(id); }
   })();
   let ok = true;
   try { await K.running; K.full = false; } catch (e) {
@@ -1358,15 +1406,18 @@ async function reopen() {
   const st = await Keep.state(), ids = new Set(await Keep.ids());
   K.saved = ids;
   if (!st || st.v !== 1) return;
-  const o = JSON.parse(st.snap);
-  if (!o.items.length) return;
+  const o = JSON.parse(st.snap), n = o.items.length, side = previewSide(n);
+  if (!n) return;
+  msg("Opening your carousel…");
   const got = [];
   for (const id of o.items) {
-    const r = ids.has(id) && (await Keep.item(id));
-    if (!r) continue;
-    const { proxyBlob, ...it } = r, im = await A.loadImage(proxyBlob);
-    it.proxy = A.canvas(im.w, im.h); A.ctx2d(it.proxy).drawImage(im.im, 0, 0); closeImage(im);
-    got.push(it);
+    loading(got.length / n);
+    try {
+      const { proxyBlob, ...it } = await Keep.item(id), im = await A.loadImage(proxyBlob);
+      it.proxy = A.canvas(im.w, im.h); A.ctx2d(it.proxy).drawImage(im.im, 0, 0); closeImage(im);
+      it.proxy = shrink(it.proxy, side);
+      got.push(it);
+    } catch { /* missing or damaged: the rest still open */ }
   }
   if (!got.length) return;
   for (const it of got) C.all.set(it.id, it);
@@ -1374,25 +1425,26 @@ async function reopen() {
   o.slides = o.slides.map((s) => ({ ...s, ids: s.ids.filter((id) => have.has(id)) })).filter((s) => s.ids.length);
   o.set = { ...DEFAULTS, ...o.set };
   C.cur = Math.max(0, Math.min(st.cur || 0, o.slides.length - 1));
-  K.last = st.snap;
+  K.last = st.snap; K.cur = C.cur;
   restore(JSON.stringify(o));
-  K.note = "Here's the carousel you were working on. Start over (under Slides) clears it from this device.";
+  const lost = n - got.length;
+  K.note = `Here's the carousel you were working on${lost ? `, without ${plural(lost, "photo")} this browser couldn't read` : ""}. "Start over" clears it from this device.`;
 }
 
-// Only one tab keeps the carousel, so two tabs can't overwrite each other.
+let opened, slow = 0;
 async function startKeeping() {
-  busy(true);
-  let opened; K.opening = new Promise((r) => { opened = r; });
-  try { await reopen(); K.on = true; } catch { /* no storage here (a private window, say): it works, just isn't kept */ }
-  finally { K.opening = null; busy(false); opened(); }
+  clearTimeout(slow);
+  try { await reopen(); K.on = !K.away; } catch { /* no storage here (a private window, say): it works, just isn't kept */ }
+  finally { K.opening = null; loading(null); msg(""); busy(false); opened(); }
   if (C.items.length && !$("#dump").hidden && looks().length) Promise.resolve(applyLook()).then(sayNote);
 }
 const sayNote = () => { if (K.note && !$("#dump").hidden) { note(K.note); K.note = ""; } };
 syncControls(); updateUndo(); renderAll();
-if (navigator.locks) navigator.locks.request("dump-studio-carousel", { ifAvailable: true }, async (lock) => {
-  if (!lock) { msg("Your carousel is open in another tab. Changes here won't be kept."); return; }
-  await startKeeping();
-  await new Promise(() => {}); // hold the lock until the tab closes
-}).catch(() => {});
-else startKeeping();
+K.opening = new Promise((r) => { opened = r; }); busy(true);
+slow = setTimeout(() => msg("Getting your carousel from your other tab…"), 300);
+A.claim("dump-studio-carousel", startKeeping, async (asked) => {
+  K.away = true; clearTimeout(K.timer);
+  if (asked) { while (K.running) await K.running.catch(() => {}); await keepNow(); }
+  K.on = false;
+});
 }
