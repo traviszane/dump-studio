@@ -6,6 +6,19 @@ const MAX_STRENGTH = 150; // percent
 const WORK_SIDE = 1600;
 const PREVIEW_MAX = 1800;
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** Scroll a row sideways until `child` shows, with a bit of its neighbor. The page itself stays put. */
+function showIn(row, child, smooth = true) {
+  const a = row.getBoundingClientRect(), b = child.getBoundingClientRect(), pad = Math.min(30, a.width / 6);
+  const by = b.left < a.left + pad ? b.left - a.left - pad : b.right > a.right - pad ? b.right - a.right + pad : 0;
+  if (by) row.scrollBy({ left: by, behavior: smooth && !calm() ? "smooth" : "auto" });
+}
+/** Keep a phone's screen on while something long runs. Returns a function that lets it sleep again. */
+function stayAwake() {
+  let lock = null, over = false;
+  if (navigator.wakeLock) navigator.wakeLock.request("screen").then((l) => { if (over) l.release(); else lock = l; }).catch(() => {});
+  return () => { over = true; if (lock) lock.release().catch(() => {}); };
+}
 
 // ---------- workers ----------
 const workerURL = URL.createObjectURL(new Blob([document.getElementById("worker-src").textContent], { type: "text/javascript" }));
@@ -29,15 +42,21 @@ function makeWorker() {
 const renderW = makeWorker();
 const fitW = makeWorker();
 
-const lookPayload = (look) => ({ lut: look.lut, vignette: look.vignette, grain: look.grain });
-
-async function renderImageData(imgData, look, strength) {
-  const buf = imgData.data.buffer.slice(0);
-  const r = await renderW({ type: "render", buf, w: imgData.width, h: imgData.height, look: lookPayload(look), strength }, [buf]);
-  return new ImageData(new Uint8ClampedArray(r.buf), imgData.width, imgData.height);
+// The worker keeps each color table it has been sent, so a video's frames don't send it again.
+const lutKeys = new WeakMap();
+let lutSeq = 0;
+/** The picture with the look on it. give: hand over the pixels instead of copying them (imgData can't be used after). */
+async function renderImageData(imgData, look, strength, give = false) {
+  const buf = give ? imgData.data.buffer : imgData.data.buffer.slice(0), w = imgData.width, h = imgData.height;
+  let key = lutKeys.get(look.lut), lut;
+  if (!key) { lutKeys.set(look.lut, (key = ++lutSeq)); lut = look.lut; }
+  const r = await renderW({ type: "render", buf, w, h, lutKey: key, lut, vignette: look.vignette, grain: look.grain, strength }, [buf]);
+  return new ImageData(new Uint8ClampedArray(r.buf), w, h);
 }
 
 // ---------- image loading ----------
+/** Let go of an opened photo at once. A phone runs out of memory if dozens wait to be cleaned up. */
+function closeImage(L) { L.im.onload = L.im.onerror = null; L.im.removeAttribute("src"); URL.revokeObjectURL(L.url); }
 function loadImage(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file), im = new Image();
@@ -326,35 +345,44 @@ async function saveFile(blob, filename) {
 // Phones only open the share sheet right after a tap, and making the files can take longer than
 // that. So the files are kept, and the next tap on the same button shares them straight away.
 const PHONE = matchMedia("(pointer: coarse)").matches; // phones and tablets
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const MAC = !IOS && /Mac/.test(navigator.platform);
 const canShareFiles = () => !!(navigator.canShare && navigator.canShare({ files: [new File([new Blob()], "a.jpg", { type: "image/jpeg" })] }));
+/** Only the iPhone and iPad share sheet can save to the camera roll. Android's gallery shows downloads. */
+const toPhotos = () => IOS && canShareFiles();
 function makeSharer(button, label, readyLabel) {
   const loud = button.classList.contains("primary"); // a main button stays filled in
-  let ready = null, working = ""; // ready: {files, key}; key says what the files were made from
-  const draw = () => { button.textContent = working || (ready ? readyLabel : typeof label === "function" ? label() : label); button.classList.toggle("primary", loud || !!ready); button.classList.toggle("ghost", !loud && !ready); };
+  let ready = null, working = ""; // ready: {files, key, done}; key says what the files were made from
+  const draw = () => {
+    const wait = !working && !!ready && !ready.done;
+    button.textContent = working || (wait ? readyLabel : typeof label === "function" ? label() : label);
+    button.classList.toggle("primary", loud || wait); button.classList.toggle("ghost", !loud && !wait); button.classList.toggle("ready", wait); button.classList.toggle("working", !!working);
+  };
   return {
     /** On a phone the progress message can be off screen, so the button says it too. */
     busy(text) { working = text || ""; draw(); },
     draw,
-    /** Forget the files once what they were made from has changed. True if it did. */
-    check(key) { if (!ready || ready.key === key) return false; ready = null; draw(); return true; },
+    /** Forget the files once what they were made from has changed. True if they were still waiting for a tap. */
+    check(key) { if (!ready || ready.key === key) return false; const waiting = !ready.done; ready = null; draw(); return waiting; },
     files: (key) => (ready && ready.key === key ? ready.files : null),
-    /** Returns "shared", "closed" (the person closed the sheet) or "tap" (needs a fresh tap). */
+    /** Returns "shared", "closed" (the person closed the sheet), "tap" (needs a fresh tap) or "cant" (too many or too big). */
     async share(files, key) {
-      if (!navigator.canShare({ files })) throw new Error("Your phone can't share these files. Use Download instead.");
-      working = ""; ready = { files, key }; draw();
+      if (!navigator.canShare({ files })) return "cant";
+      working = ""; ready = { files, key, done: false }; draw();
       try { await navigator.share({ files }); } catch (e) {
         if (e && e.name === "AbortError") return "closed";
         if (e && e.name === "NotAllowedError") return "tap";
         throw e;
       }
-      ready = null; draw();
+      if (ready) ready.done = true; // kept, so sharing them again opens right away
+      draw();
       return "shared";
     },
   };
 }
 
 // ---------- state ----------
-const S = { looks: [], lookId: null, strength: 1, photos: [], photoId: null, base: null, shown: null, holding: false, busy: false };
+const S = { looks: [], lookId: null, strength: 1, photos: [], photoId: null, base: null, shown: null, holding: false, busy: false, stop: false, inCarousel: 0 };
 const curLook = () => S.looks.find((l) => l.id === S.lookId) || null;
 const curPhoto = () => S.photos.find((p) => p.id === S.photoId) || null;
 
@@ -376,7 +404,7 @@ function swatchData() {
 function pct(s) { return Math.round(s * 100) + "%"; }
 
 function renderLookList() {
-  const ul = $("#lookList");
+  const ul = $("#lookList"), row = ul.parentElement, at = row.scrollLeft; // on a phone the looks are a row that scrolls
   ul.replaceChildren();
   if (!S.looks.length) { ul.append(el("li", "muted", "No looks yet. Create one, or import a .cube file.")); return; }
   for (const look of S.looks) {
@@ -403,9 +431,12 @@ function renderLookList() {
     }
     const pick = () => selectLook(look.id);
     li.onclick = pick;
-    li.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } };
+    li.onkeydown = (e) => { if (e.target === li && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pick(); } };
     ul.append(li);
   }
+  row.scrollLeft = at;
+  const on = ul.querySelector("[aria-current=true]");
+  if (on && row.scrollWidth > row.clientWidth) showIn(row, on);
 }
 
 function selectLook(id) {
@@ -448,9 +479,8 @@ async function deleteLook(look) {
   tools.append(yes, no);
 }
 
-$("#importCube").onchange = async (e) => {
-  const f = e.target.files[0]; e.target.value = "";
-  if (!f) return;
+$("#importCube").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) importLook(f); };
+async function importLook(f) {
   try {
     const text = await f.text();
     let look;
@@ -465,9 +495,9 @@ $("#importCube").onchange = async (e) => {
     await storeLook(look);
     S.looks.push(look);
     selectLook(look.id);
-    editMsg(`Imported ${look.name}.`);
+    editNote(`Imported ${look.name}.`);
   } catch (err) { editMsg(err.message, true); }
-};
+}
 
 function resampleLut(lut, n) {
   const m = 33, out = new Float32Array(m * m * m * 3), o = [0, 0, 0];
@@ -483,8 +513,10 @@ function updateStrengthLabel() {
   $("#strengthOut").textContent = pct(S.strength);
   const look = curLook(), btn = $("#makeDefault");
   if (look && Math.round(S.strength * 100) !== Math.round(look.strength * 100)) {
-    btn.hidden = false; btn.textContent = `Make ${pct(S.strength)} this look's default`;
+    btn.hidden = false; btn.textContent = `Make ${pct(S.strength)} the default`;
   } else btn.hidden = true;
+  // 100% is your own edit only for a look you made here
+  $("#tickText").textContent = look && !look.builtIn && !look.libId && look.deltaE != null ? "Your edit" : "Full look";
 }
 const strengthInput = $("#strength");
 strengthInput.max = MAX_STRENGTH;
@@ -498,12 +530,24 @@ $("#makeDefault").onclick = async () => {
 };
 
 // ---------- photos ----------
-function editMsg(t, err = false) { const m = $("#editMsg"); m.textContent = t || ""; m.classList.toggle("err", !!err); }
+let fading = 0;
+/** The line under the photo. undo: a link beside it that takes back what just happened. */
+function editMsg(t, err = false, undo = null) {
+  clearTimeout(fading);
+  const m = $("#editMsg"); m.textContent = t || ""; m.classList.toggle("err", !!err);
+  if (undo) { const b = el("button", "link small", "Undo"); b.type = "button"; b.onclick = () => { editMsg(""); undo(); }; m.append(" ", b); }
+}
+/** The same, but it goes away by itself. */
+function editNote(t, undo = null) { editMsg(t, false, undo); fading = setTimeout(() => editMsg(""), (undo ? 7000 : 4000) + 60 * t.length); }
 
+const isLookFile = (f) => /\.(cube|json)$/i.test(f.name);
 async function addPhotos(files) {
-  const imgs = [...files].filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif|avif)$/i.test(f.name));
-  if (!imgs.length) return;
-  const failed = [];
+  files = [...files]; // the file input is cleared right after this
+  for (const f of files.filter(isLookFile)) await importLook(f);
+  const photos = files.filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif|avif)$/i.test(f.name));
+  if (!photos.length) { if (files.some((f) => !isLookFile(f))) editMsg("Those don't look like photos. Videos go in the Carousel tab.", true); return; }
+  const key = (f) => `${f.name}|${f.size}`, have = new Set(S.photos.map((p) => key(p.file)));
+  const imgs = photos.filter((f) => !have.has(key(f)) && have.add(key(f))), again = photos.length - imgs.length, failed = [];
   for (let i = 0; i < imgs.length; i++) {
     const f = imgs[i];
     if (imgs.length > 3) editMsg(`Opening photo ${i + 1} of ${imgs.length}…`);
@@ -511,15 +555,17 @@ async function addPhotos(files) {
       // Keep the file and a small thumbnail, not the opened photo: a phone runs out of memory otherwise.
       const L = await loadImage(f), k = Math.max(168 / L.w, 168 / L.h), t = canvas(168, 168), g = t.getContext("2d");
       g.imageSmoothingQuality = "high"; g.drawImage(L.im, (168 - L.w * k) / 2, (168 - L.h * k) / 2, L.w * k, L.h * k);
-      URL.revokeObjectURL(L.url);
+      closeImage(L);
       S.photos.push({ id: uid(), file: f, name: f.name, w: L.w, h: L.h, thumb: t.toDataURL("image/jpeg", 0.8) });
       t.width = t.height = 0;
     } catch { failed.push(f.name); continue; }
     if (!curPhoto()) selectPhoto(S.photos[0].id); // show the first one while the rest open
   }
-  editMsg(failed.length ? `Couldn't open ${failed.length > 3 ? failed.length + " photos" : failed.join(", ")}. Try JPEG or PNG.` : "", !!failed.length);
   renderStrip();
   updateButtons();
+  const skipped = again ? (again === 1 ? "One was already here, so I skipped it." : `${again} were already here, so I skipped them.`) : "";
+  if (failed.length) editMsg(`Couldn't open ${failed.length > 3 ? failed.length + " photos" : failed.join(", ")}. Try JPEG or PNG. ${skipped}`, true);
+  else if (skipped) editNote(skipped); else editMsg("");
 }
 
 function renderStrip() {
@@ -528,26 +574,35 @@ function renderStrip() {
   for (const p of S.photos) {
     const b = el("button", "thumb");
     b.type = "button"; b.setAttribute("aria-current", p.id === S.photoId); b.setAttribute("aria-label", p.name);
-    const im = el("img"); im.src = p.thumb; im.alt = ""; b.append(im);
+    const im = el("img"); im.src = p.thumb; im.alt = ""; im.draggable = false; b.append(im);
     const x = el("span", "x", "×"); x.setAttribute("role", "button"); x.setAttribute("aria-label", "Remove " + p.name);
     x.onclick = (e) => { e.stopPropagation(); removePhoto(p.id); };
     b.append(x);
     b.onclick = () => selectPhoto(p.id);
+    b.onkeydown = (e) => { if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removePhoto(p.id); } };
     strip.append(b);
   }
   strip.scrollLeft = at;
+  const on = strip.querySelector("[aria-current=true]");
+  if (on) showIn(strip, on);
   $("#empty").hidden = S.photos.length > 0;
 }
 
 function removePhoto(id) {
-  S.photos = S.photos.filter((x) => x.id !== id);
-  if (S.photoId === id) {
+  const at = S.photos.findIndex((x) => x.id === id), p = S.photos[at], was = S.photoId === id;
+  if (!p || S.busy) return;
+  S.photos.splice(at, 1);
+  if (was) {
     S.photoId = null; S.base = null; S.shown = null;
     const c = $("#view"); c.width = c.height = 0;
-    if (S.photos.length) selectPhoto(S.photos[0].id);
+    if (S.photos.length) selectPhoto(S.photos[Math.min(at, S.photos.length - 1)].id);
   }
   renderStrip(); updateButtons();
+  editNote(`Removed ${p.name}.`, () => { S.photos.splice(Math.min(at, S.photos.length), 0, p); selectPhoto(was ? id : S.photoId); updateButtons(); });
 }
+
+/** The photo before or after this one. */
+function stepPhoto(d) { const p = S.photos[S.photos.indexOf(curPhoto()) + d]; if (p) selectPhoto(p.id); }
 
 async function selectPhoto(id) {
   S.photoId = id;
@@ -559,7 +614,7 @@ async function selectPhoto(id) {
   try {
     const L = await loadImage(p.file);
     if (S.photoId === id) { S.base = drawData(L.im, w, h); S.shown = null; refreshPreview(); }
-    URL.revokeObjectURL(L.url);
+    closeImage(L);
   } catch (e) { editMsg(e.message, true); }
 }
 
@@ -589,12 +644,38 @@ function paint() {
 }
 window.addEventListener("resize", () => paint());
 
-function hold(on) { S.holding = on; paint(); }
+function hold(on) {
+  S.holding = on; paint();
+  if (on && !viewer.classList.contains("held")) { viewer.classList.add("held"); try { localStorage.setItem("dump-studio:held", "1"); } catch { /* the hint comes back next time */ } }
+}
 const viewer = $("#viewer");
-viewer.addEventListener("pointerdown", (e) => { if (S.base && e.button === 0) { viewer.setPointerCapture(e.pointerId); hold(true); } });
-viewer.addEventListener("pointerup", () => hold(false));
-viewer.addEventListener("pointercancel", () => hold(false));
-viewer.addEventListener("keydown", (e) => { if (e.key === " " && S.base) { e.preventDefault(); hold(true); } });
+try { if (localStorage.getItem("dump-studio:held")) viewer.classList.add("held"); } catch { /* fine */ }
+// Hold to see the original, swipe sideways for the next photo. A finger waits a moment first, so
+// scrolling the page over the photo doesn't flash the original.
+let press = null;
+viewer.addEventListener("pointerdown", (e) => {
+  if (!S.base || e.button !== 0) return;
+  const finger = e.pointerType === "touch";
+  press = { x: e.clientX, y: e.clientY, finger, wait: finger ? setTimeout(() => hold(true), 150) : 0 };
+  if (!finger) { viewer.setPointerCapture(e.pointerId); hold(true); }
+});
+viewer.addEventListener("pointermove", (e) => {
+  if (press && press.finger && !S.holding && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) clearTimeout(press.wait);
+});
+const letGo = (e) => {
+  if (!press) return;
+  const { x, y, finger, wait } = press, dx = e.clientX - x, held = S.holding;
+  press = null; clearTimeout(wait);
+  if (held) hold(false);
+  else if (finger && e.type === "pointerup" && Math.abs(dx) > 40 && Math.abs(dx) > 1.5 * Math.abs(e.clientY - y)) stepPhoto(dx < 0 ? 1 : -1);
+};
+viewer.addEventListener("pointerup", letGo);
+viewer.addEventListener("pointercancel", letGo);
+viewer.addEventListener("contextmenu", (e) => { if (PHONE) e.preventDefault(); });
+viewer.addEventListener("keydown", (e) => {
+  if (e.key === " " && S.base) { e.preventDefault(); hold(true); }
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); stepPhoto(e.key === "ArrowLeft" ? -1 : 1); }
+});
 viewer.addEventListener("keyup", (e) => { if (e.key === " ") hold(false); });
 const hb = $("#holdBtn");
 hb.addEventListener("pointerdown", () => hold(true));
@@ -602,27 +683,35 @@ hb.addEventListener("pointerdown", () => hold(true));
 hb.addEventListener("keydown", (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); hold(true); } });
 hb.addEventListener("keyup", () => hold(false));
 
+// On a phone "save" means the camera roll: through the share sheet on an iPhone, as a download on
+// Android. The button in the header saves every photo.
+const phoneWay = () => (toPhotos() ? "share" : "save");
 function updateButtons() {
-  const has = S.photos.length > 0, busy = S.busy;
+  const has = S.photos.length > 0, busy = S.busy, sh = $("#shareAll");
   $("#saveOne").disabled = !has || busy;
   $("#saveAll").disabled = S.photos.length < 2 || busy;
   $("#saveAll").textContent = S.photos.length > 1 ? `Download all ${S.photos.length}` : "Download all";
-  const sh = $("#shareAll");
-  sh.hidden = !canShareFiles() || (PHONE && !has);
+  sh.hidden = PHONE ? !has : !canShareFiles();
   sh.disabled = !has || busy;
   $("#toDump").disabled = !has || busy;
-  // On a phone "save this photo" means the camera roll, not the Files app.
-  document.body.classList.toggle("can-share", PHONE && canShareFiles());
-  sharer.check(shareKey()); oneSharer.check(oneKey()); sharer.draw(); if (phoneSave()) oneSharer.draw();
+  $("#toDump").textContent = S.inCarousel ? "Add to carousel" : "Make a carousel";
+  document.body.classList.toggle("phone", PHONE);
+  for (const n of document.querySelectorAll("#edit .looks, #edit .strength, #edit .strip-wrap")) n.inert = busy;
+  $("#editStop").hidden = !busy; $("#editStop").disabled = S.stop; $("#editStop").textContent = S.stop ? "Stopping…" : "Cancel";
+  sharer.check(shareKey()); oneSharer.check(oneKey()); sharer.draw(); if (PHONE) oneSharer.draw();
 }
-const phoneSave = () => PHONE && canShareFiles();
-const sharer = makeSharer($("#shareAll"), () => (S.photos.length > 1 ? `Save all ${S.photos.length}` : "Save to Photos"), "Ready. Tap to save");
+$("#editStop").onclick = () => { S.stop = true; updateButtons(); };
+const sharer = makeSharer($("#shareAll"), () => (!PHONE ? (MAC ? "AirDrop or share" : "Share") : S.photos.length > 1 ? `Save all ${S.photos.length}` : toPhotos() ? "Save to Photos" : "Save photo"), "Ready. Tap to save");
 const oneSharer = makeSharer($("#saveOne"), "Save this photo", "Ready. Tap to save");
 const shareKey = () => JSON.stringify([S.photos.map((p) => p.id), S.lookId, S.strength]);
 const oneKey = () => JSON.stringify([S.photoId, S.lookId, S.strength]);
 async function sharePhotos(files, key, sharer) {
-  const how = await sharer.share(files, key);
-  editMsg(how === "tap" ? `Your ${files.length > 1 ? files.length + " photos are" : "photo is"} ready. Tap the button again to save.` : "");
+  const how = await sharer.share(files, key), n = files.length;
+  if (how === "cant") {
+    for (const f of files) { await saveFile(f, f.name); await new Promise((r) => setTimeout(r, 300)); }
+    editMsg(`That's more than this phone can share at once, so I downloaded your ${n} photos instead.`);
+  } else if (how === "tap") editMsg(`Your ${n > 1 ? n + " photos are" : "photo is"} ready. Tap the button again to save.`);
+  else if (how === "shared") editNote("Done."); else editMsg("");
 }
 
 const outName = (p) => p.name.replace(/\.[^.]+$/, "") + "_dump.jpg";
@@ -632,8 +721,8 @@ async function renderFull(p) {
   // Phones can't make a canvas over about 16.7 megapixels (it comes out blank), so bigger photos are scaled to fit.
   const k = PHONE ? Math.min(1, Math.sqrt(16.7e6 / (p.w * p.h))) : 1, w = Math.floor(p.w * k), h = Math.floor(p.h * k);
   const L = await loadImage(p.file), data = drawData(L.im, w, h);
-  URL.revokeObjectURL(L.url);
-  const out = look ? await renderImageData(data, look, S.strength) : data;
+  closeImage(L);
+  const out = look ? await renderImageData(data, look, S.strength, true) : data;
   const c = canvas(w, h);
   c.getContext("2d").putImageData(out, 0, 0);
   const blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Couldn't make the JPEG."))), "image/jpeg", 0.95));
@@ -647,15 +736,17 @@ async function exportPhotos(list, mode, sh = sharer, keyOf = shareKey) {
     try { await sharePhotos(made, key, sh); } catch (e) { editMsg((e && e.message) || "Something went wrong.", true); }
     return;
   }
-  S.busy = true; updateButtons();
-  const files = [];
+  S.busy = true; S.stop = false; updateButtons();
+  const files = [], sleep = stayAwake();
+  let i = 0;
   try {
-    for (let i = 0; i < list.length; i++) {
-      if (mode === "share") sh.busy(list.length > 1 ? `Making ${i + 1} of ${list.length}…` : "Making it…");
+    for (; i < list.length; i++) {
+      if (S.stop) { editNote(mode === "share" || !i ? "Stopped. Nothing was saved." : `Stopped after ${i} of ${list.length}.`); return; }
+      if (PHONE || mode === "share") sh.busy(list.length > 1 ? `Making ${i + 1} of ${list.length}…` : "Making it…");
       editMsg(list.length > 1 ? `Making photo ${i + 1} of ${list.length} at full size…` : "Making the full-size photo…");
       const blob = await renderFull(list[i]);
       if (mode === "share") files.push(new File([blob], outName(list[i]), { type: "image/jpeg" }));
-      else if (!(await saveFile(blob, outName(list[i])))) { editMsg("Download cancelled."); return; }
+      else if (!(await saveFile(blob, outName(list[i])))) { editNote("Download cancelled."); return; }
     }
     if (mode === "share") {
       if (keyOf() !== key) { editMsg("You changed something while the photos were being made. Tap save again."); return; }
@@ -665,46 +756,55 @@ async function exportPhotos(list, mode, sh = sharer, keyOf = shareKey) {
     editMsg(list.length > 1 ? `Downloaded ${list.length} photos.` : `Downloaded ${outName(list[0])}.`);
   } catch (e) {
     if (e && e.name === "AbortError") editMsg(""); else editMsg((e && e.message) || "Something went wrong.", true);
-  } finally { S.busy = false; if (mode === "share") sh.busy(""); updateButtons(); }
+  } finally { sleep(); S.busy = false; sh.busy(""); updateButtons(); }
 }
-$("#saveOne").onclick = () => curPhoto() && (phoneSave() ? exportPhotos([curPhoto()], "share", oneSharer, oneKey) : exportPhotos([curPhoto()], "save"));
+$("#saveOne").onclick = () => curPhoto() && (PHONE ? exportPhotos([curPhoto()], phoneWay(), oneSharer, oneKey) : exportPhotos([curPhoto()], "save"));
 $("#saveAll").onclick = () => exportPhotos(S.photos, "save");
-$("#shareAll").onclick = () => exportPhotos(S.photos, "share");
+$("#shareAll").onclick = () => exportPhotos(S.photos, PHONE ? phoneWay() : "share");
 
 $("#toDump").onclick = () => {
   const detail = { files: S.photos.map((p) => p.file), lookId: S.lookId, strength: S.strength };
-  showView("dump");
+  openView("dump");
   window.dispatchEvent(new CustomEvent("dumpadd", { detail }));
 };
 
 $("#pickPhotos").onchange = (e) => { addPhotos(e.target.files); e.target.value = ""; };
 $("#pickMore").onchange = (e) => { addPhotos(e.target.files); e.target.value = ""; };
 
-function dropZone(node, onFiles) {
-  node.addEventListener("dragover", (e) => { e.preventDefault(); node.classList.add("drag"); });
-  node.addEventListener("dragleave", () => node.classList.remove("drag"));
-  node.addEventListener("drop", (e) => { e.preventDefault(); node.classList.remove("drag"); onFiles(e.dataTransfer.files); });
-}
-dropZone(viewer, addPhotos);
-
 // ---------- tabs ----------
+// Each tab has its own address, so a refresh stays on it and Back returns to the last one.
 const VIEWS = ["edit", "dump", "learn", "library", "about", "admin"];
-function showView(v) {
+const HASH = { edit: "#edit", dump: "", learn: "#create", library: "#library", about: "#about", admin: "#admin" }; // admin has no tab
+const viewAt = () => VIEWS.find((v) => v !== "dump" && HASH[v] === location.hash) || "dump";
+function setView(v) {
   document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.view === v));
   for (const x of VIEWS) $("#" + x).hidden = x !== v;
+}
+function showView(v) {
+  setView(v);
   scrollTo(0, 0);
-  if (v === "edit") paint();
+  if (v === "edit") { paint(); if (S.photos.length && !S.base) selectPhoto(S.photoId); }
   if (v === "library" && SITE.on) loadLibrary();
   if (v === "admin") openAdmin();
   window.dispatchEvent(new CustomEvent("dumpview", { detail: v }));
 }
-document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
-  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
-  showView(b.dataset.view);
-}));
-// The owner's admin has no tab: it opens only at #admin.
-const fromHash = () => { if (location.hash === "#admin") showView("admin"); };
-window.addEventListener("hashchange", fromHash);
+function openView(v) {
+  if (v !== viewAt()) try { history.pushState(null, "", HASH[v] || location.pathname + location.search); } catch { /* a page inside another page may not */ }
+  showView(v);
+}
+document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => openView(b.dataset.view)));
+window.addEventListener("hashchange", () => showView(viewAt()));
+setView(viewAt());
+
+// ---------- dropping files ----------
+// Anywhere on the page: they go to the open tab. Otherwise a near miss makes the browser open the photo and leave.
+const drops = { edit: [viewer, addPhotos], learn: [$("#pairDrop"), (f) => addPairFiles(f)] };
+const hasFiles = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+const dropZone = () => drops[VIEWS.find((v) => !$("#" + v).hidden)];
+const undrag = () => document.querySelectorAll(".drag").forEach((n) => n.classList.remove("drag"));
+window.addEventListener("dragover", (e) => { if (!hasFiles(e)) return; e.preventDefault(); const z = dropZone(); if (z) z[0].classList.add("drag"); else e.dataTransfer.dropEffect = "none"; });
+window.addEventListener("dragleave", (e) => { if (!e.relatedTarget) undrag(); });
+window.addEventListener("drop", (e) => { if (!hasFiles(e)) return; e.preventDefault(); undrag(); const z = dropZone(); if (z) z[1](e.dataTransfer.files); });
 
 // ---------- Create a Look ----------
 const L = { pairs: [], result: null, work: null };
@@ -794,7 +894,7 @@ function slotEl(pair, key, label) {
   if (rec) { const i = el("img"); i.src = rec.url; i.alt = ""; im.append(i); } else im.textContent = "+";
   const t = el("div", "t");
   t.append(el("span", "k", label), el("span", "f", rec ? rec.name : "Pick a photo"));
-  const inp = el("input"); inp.type = "file"; inp.accept = "image/*"; inp.hidden = true;
+  const inp = el("input"); inp.type = "file"; inp.accept = "image/*"; inp.className = "sr"; inp.setAttribute("aria-label", `${label}: ${rec ? rec.name + ", pick another" : "pick a photo"}`);
   inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return;
     try { pair[key] = { file: f, name: f.name, ...(await loadImage(f)) }; L.result = null; $("#result").hidden = true; renderPairs(); }
@@ -885,6 +985,7 @@ $("#learnBtn").onclick = async () => {
   const ready = L.pairs.filter(pairReady);
   if (!ready.length) return;
   L.busy = true; renderPairs(); learnMsg(""); $("#result").hidden = true;
+  const sleep = stayAwake();
   try {
     progress("Lining up your photos", 0.02);
     const prepped = [];
@@ -900,7 +1001,7 @@ $("#learnBtn").onclick = async () => {
     progress("Done", 1);
     await showResult();
   } catch (e) { learnMsg(e.message, true); }
-  finally { L.busy = false; $("#progress").hidden = true; renderPairs(); }
+  finally { sleep(); L.busy = false; $("#progress").hidden = true; renderPairs(); }
 };
 
 function scoreWords(de) {
@@ -935,7 +1036,8 @@ async function showResult() {
     box.append(card);
   }
   $("#result").hidden = false;
-  $("#lookName").focus();
+  $("#result").scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" });
+  if (!PHONE) $("#lookName").focus({ preventScroll: true }); // on a phone that would open the keyboard over the result
 }
 
 $("#saveLook").onclick = async () => {
@@ -945,16 +1047,17 @@ $("#saveLook").onclick = async () => {
   S.looks.push(look);
   selectLook(look.id);
   learnMsg(storageOk ? "" : "Saved for now. This browser won't keep it after you close the page.");
-  showView("edit");
-  editMsg(`Saved ${look.name}. Add photos to try it.`);
+  openView("edit");
+  editNote(S.photos.length ? `Saved ${look.name}. Here it is on your photos.` : `Saved ${look.name}. Add photos to try it.`);
 };
 
 $("#pickPairs").onchange = (e) => { addPairFiles(e.target.files); e.target.value = ""; };
-dropZone($("#pairDrop"), addPairFiles);
-$("#pairDrop").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#pickPairs").click(); } };
 
 // ---------- for the carousel maker (carousel.js) ----------
-window.DumpApp = { el, canvas, ctx2d, fitSize, loadImage, saveFile, canShareFiles, makeSharer, PHONE, renderImageData, looks: () => S.looks, curLookId: () => S.lookId };
+window.DumpApp = {
+  el, canvas, ctx2d, fitSize, loadImage, closeImage, saveFile, canShareFiles, toPhotos, makeSharer, PHONE, MAC, renderImageData, stayAwake, showIn, calm, drops,
+  looks: () => S.looks, curLookId: () => S.lookId, inCarousel: (n) => { S.inCarousel = n; $("#toDump").textContent = n ? "Add to carousel" : "Make a carousel"; },
+};
 
 // ---------- start ----------
 (async () => {
@@ -963,9 +1066,7 @@ window.DumpApp = { el, canvas, ctx2d, fitSize, loadImage, saveFile, canShareFile
   S.looks = [...(preset ? [preset] : []), ...saved];
   renderLookList(); renderPairs(); renderStrip(); updateButtons();
   selectLook(S.looks[0] ? S.looks[0].id : null);
-  fromHash();
-  const open = document.querySelector('.tabs [aria-selected="true"]');
-  if (open) showView(open.dataset.view); // the looks are here now, so the carousel can use them
+  showView(viewAt()); // the looks are here now, so the carousel can use them
   if (onSiteHost() && (await loadLibrary())) renderLookList(); // shows "Share to the library"
 })();
 }

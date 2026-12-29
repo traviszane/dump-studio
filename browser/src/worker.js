@@ -1,6 +1,7 @@
 // Web Worker: fits looks and renders photos off the main thread. core.js and align.js are prepended at build.
 const C = self.DumpCore;
 const img = (o) => ({ w: o.w, h: o.h, d: new Float32Array(o.buf) });
+const luts = new Map(); // color tables, sent once each
 
 self.onmessage = (ev) => {
   const m = ev.data;
@@ -20,7 +21,8 @@ self.onmessage = (ev) => {
       self.postMessage({ id: m.id, type: "done", result: self.DumpAlign.pairUp(m.images.map(img)) });
     } else if (m.type === "render") {
       const px = new Uint8ClampedArray(m.buf);
-      C.renderRGBA(px, m.w, m.h, m.look, m.strength, m.seed || 0);
+      if (m.lut) luts.set(m.lutKey, m.lut);
+      C.renderRGBA(px, m.w, m.h, { lut: luts.get(m.lutKey), vignette: m.vignette, grain: m.grain }, m.strength, m.seed || 0);
       self.postMessage({ id: m.id, type: "done", buf: px.buffer }, [px.buffer]);
     }
   } catch (e) {

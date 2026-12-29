@@ -58,15 +58,20 @@ const labDist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
 const hex = (rgb) => "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("");
 
 // ---------- capture time ----------
-/** DateTimeOriginal (or DateTime) from the EXIF block of a JPEG or HEIC file, as ms since epoch in local time. */
-function exifDate(buf) {
+/**
+ * When a photo was taken, from the EXIF block in a JPEG's or PNG's first bytes: {time, wall} or null.
+ * time is ms since epoch, using the camera's UTC offset when it wrote one, so photos and videos from
+ * another time zone sort together. wall is what the camera's own clock said, as if that clock ran on
+ * UTC, for printing the date. tiffAt: where the EXIF data starts, when that's known (HEIC).
+ */
+function exifTime(buf, tiffAt = -1) {
   const u = new Uint8Array(buf), n = Math.min(u.length, 1 << 20);
-  let tiff = -1;
-  for (let i = 0; i + 10 < n; i++) {
-    if (u[i] === 0x45 && u[i + 1] === 0x78 && u[i + 2] === 0x69 && u[i + 3] === 0x66 && u[i + 4] === 0 && u[i + 5] === 0) {
-      const t = i + 6;
-      if ((u[t] === 0x49 && u[t + 1] === 0x49 && u[t + 2] === 0x2a && u[t + 3] === 0) || (u[t] === 0x4d && u[t + 1] === 0x4d && u[t + 2] === 0 && u[t + 3] === 0x2a)) { tiff = t; break; }
-    }
+  const isTiff = (t) => (u[t] === 0x49 && u[t + 1] === 0x49 && u[t + 2] === 0x2a && u[t + 3] === 0) || (u[t] === 0x4d && u[t + 1] === 0x4d && u[t + 2] === 0 && u[t + 3] === 0x2a);
+  let tiff = tiffAt >= 0 && isTiff(tiffAt) ? tiffAt : -1;
+  for (let i = 0; tiff < 0 && i + 10 < n; i++) {
+    if (u[i + 3] !== 0x66) continue;
+    if (u[i] === 0x45 && u[i + 1] === 0x78 && u[i + 2] === 0x69 && u[i + 4] === 0 && u[i + 5] === 0 && isTiff(i + 6)) tiff = i + 6; // "Exif", in a JPEG
+    else if (u[i] === 0x65 && u[i + 1] === 0x58 && u[i + 2] === 0x49 && isTiff(i + 4)) tiff = i + 4; // "eXIf", in a PNG
   }
   if (tiff < 0) return null;
   const le = u[tiff] === 0x49;
@@ -89,8 +94,52 @@ function exifDate(buf) {
   const m = s && /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(s);
   if (!m || m[1] === "0000") return null;
   const sub = parseInt(exif[0x9291] || "0", 10) || 0;
-  const t = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() + Math.min(sub, 999);
-  return Number.isFinite(t) ? t : null;
+  const at = [+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]], z = /^([+-])(\d{2}):(\d{2})/.exec(exif[0x9011] || exif[0x9012] || exif[0x9010] || "");
+  const wall = Date.UTC(...at) + Math.min(sub, 999);
+  const time = z ? wall - (z[1] === "-" ? -1 : 1) * (+z[2] * 60 + +z[3]) * 60000 : new Date(...at).getTime() + Math.min(sub, 999);
+  return Number.isFinite(time) ? { time, wall } : null;
+}
+
+/** Where a HEIC file keeps its EXIF block, from the file's first bytes: {at, len} in the file, or null. */
+function heicExifSpot(buf) {
+  const v = new DataView(buf), type = (o) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+  function* boxes(from, to) {
+    while (from + 8 <= to) {
+      const len = v.getUint32(from) || to - from;
+      if (len < 8) return;
+      yield { type: type(from + 4), at: from + 8, end: Math.min(from + len, to) };
+      from += len;
+    }
+  }
+  try {
+    if (type(4) !== "ftyp") return null;
+    let meta = null, id = null, loc = null;
+    for (const b of boxes(0, buf.byteLength)) if (b.type === "meta") { meta = b; break; }
+    if (!meta) return null;
+    for (const b of boxes(meta.at + 4, meta.end)) {
+      if (b.type === "iloc") loc = b;
+      if (b.type !== "iinf") continue;
+      for (const e of boxes(b.at + (v.getUint8(b.at) ? 8 : 6), b.end)) { // each item's id and kind
+        const ver = v.getUint8(e.at), wide = ver > 2 ? 4 : 2, p = e.at + 4;
+        if (e.type === "infe" && ver > 1 && type(p + wide + 2) === "Exif") id = wide === 4 ? v.getUint32(p) : v.getUint16(p);
+      }
+    }
+    if (id == null || !loc) return null;
+    let p = loc.at + 4;
+    const num = (size) => { let x = 0; while (size-- > 0) x = x * 256 + v.getUint8(p++); return x; };
+    const ver = v.getUint8(loc.at), s1 = num(1), s2 = num(1), wide = ver < 2 ? 2 : 4; // field sizes, then where each item is
+    for (let i = num(wide); i > 0; i--) {
+      const item = num(wide), inFile = !ver || (num(2) & 15) === 0;
+      num(2);
+      const base = num(s2 >> 4), parts = num(2);
+      for (let k = 0; k < parts; k++) {
+        if (ver) num(s2 & 15);
+        const at = num(s1 >> 4), len = num(s1 & 15);
+        if (item === id && inFile) return { at: base + at, len };
+      }
+    }
+  } catch { /* cut short or not what it seems */ }
+  return null;
 }
 
 // ---------- analysis ----------
@@ -381,6 +430,30 @@ function planSlides(items, S, { lockedSlides = [], pinned = {}, seed = 0, jitter
     } else { slides[now].ids.splice(out, 1); slides[want].ids.push(id); }
   }
   return slides.filter((s) => s.ids.length).map((s) => s.ids);
+}
+
+/**
+ * Which slides stay as they are when photos are added: locked ones always, and the ones changed by
+ * hand (`edited`) while everything else still fits on the slides left over. `n` counts all photos,
+ * the new ones too. Returns {keep: [{index, ids, locked, edited}], room: photos that fit on the rest}.
+ */
+function slidesToKeep(slides, n, { max = DUMP.maxSlides, per = DUMP.maxPerSlide } = {}) {
+  const keep = slides.map((s, index) => ({ index, ids: s.ids, locked: !!s.locked, edited: !!s.edited })).filter((s) => s.locked || s.edited);
+  const left = () => n - keep.reduce((a, s) => a + s.ids.length, 0), room = () => Math.max(0, max - keep.length) * per;
+  while (left() > room()) {
+    let k = -1;
+    keep.forEach((s, i) => { if (!s.locked && (k < 0 || s.ids.length <= keep[k].ids.length)) k = i; });
+    if (k < 0) break;
+    keep.splice(k, 1); // the smallest hand-changed slide makes the most room
+  }
+  return { keep, room: room() };
+}
+
+/** How many slides to make: `want` (0 for automatic) stretched so no slide has to hold more than 9. */
+function slideTotal(n, keep, want = 0, { max = DUMP.maxSlides, per = DUMP.maxPerSlide } = {}) {
+  const free = n - keep.reduce((a, s) => a + s.ids.length, 0);
+  const least = keep.length + Math.ceil(free / per), auto = keep.length ? keep.length + (free ? defaultSlideCount(free) : 0) : defaultSlideCount(n);
+  return Math.min(max, n, Math.max(least, want || auto));
 }
 
 /**
@@ -765,8 +838,8 @@ function slideClipLength(clips) {
 }
 
 const DumpBuilder = {
-  DUMP, STYLES, STYLE_NAMES, drng, rgbToLab, labToRgb, labDist, hex, exifDate, analyze, hamming, scoreItems,
-  findMoments, orderItems, splitSizes, planSlides, defaultSlideCount, trimToFit, smartCrop, cropCenter,
+  DUMP, STYLES, STYLE_NAMES, drng, rgbToLab, labToRgb, labDist, hex, exifTime, heicExifSpot, analyze, hamming, scoreItems,
+  findMoments, orderItems, splitSizes, planSlides, slidesToKeep, slideTotal, defaultSlideCount, trimToFit, smartCrop, cropCenter,
   layoutSlide, slideBackground, subjectCenter, tinyGray, frameChange, scoreVideoSamples, bestStretch,
   subjectPath, pathAt, sampleTimes, slideClipLength,
 };

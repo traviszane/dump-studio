@@ -42,7 +42,7 @@
   <section id="edit" class="view" hidden>
     <aside class="looks">
       <div class="looks-head"><h2>Looks</h2>
-        <label class="link">Import .cube<input id="importCube" type="file" accept=".cube,.json,text/plain,application/json" hidden></label>
+        <label class="link import">Import .cube<input id="importCube" type="file" accept=".cube,.json,text/plain,application/json" class="sr"></label>
       </div>
       <ul id="lookList" class="look-list"></ul>
     </aside>
@@ -52,7 +52,7 @@
         <canvas id="view"></canvas>
         <div id="empty" class="empty">
           <p class="big"><span class="desk">Drop photos here</span><span class="hand">Edit your photos</span></p>
-          <label class="primary btn-label">Pick photos<input id="pickPhotos" type="file" accept="image/*" multiple hidden></label>
+          <label class="primary btn-label">Pick photos<input id="pickPhotos" type="file" accept="image/*" multiple class="sr"></label>
           <p class="small">They stay on this device.</p>
         </div>
         <div id="badge" class="badge" hidden>Original</div>
@@ -66,9 +66,9 @@
           </div>
           <div class="slider">
             <input id="strength" type="range" min="0" max="150" step="1" value="100">
-            <div class="tick" style="--at:66.667%"><span>Your edit</span></div>
+            <div class="tick" style="--at:66.667%"><span id="tickText">Full look</span></div>
+            <button id="makeDefault" class="link small" hidden></button>
           </div>
-          <button id="makeDefault" class="link small" hidden></button>
         </div>
         <div class="actions">
           <button id="holdBtn" class="ghost">Hold to compare</button>
@@ -77,12 +77,12 @@
           <button id="shareAll" class="ghost" hidden>Save to Photos</button>
           <button id="toDump" class="ghost" disabled>Make a carousel</button>
         </div>
-        <p id="editMsg" class="msg" aria-live="polite"></p>
       </div>
+      <div class="msg-row"><p id="editMsg" class="msg" aria-live="polite"></p><button id="editStop" class="link small" type="button" hidden>Cancel</button></div>
 
       <div class="strip-wrap">
         <div id="strip" class="strip"></div>
-        <label class="add">+ Add photos<input id="pickMore" type="file" accept="image/*" multiple hidden></label>
+        <label class="add">+ Add photos<input id="pickMore" type="file" accept="image/*" multiple class="sr"></label>
       </div>
     </div>
   </section>
@@ -93,9 +93,11 @@
         <div class="fan" aria-hidden="true"><i></i><i></i><i></i></div>
         <h1>Your camera roll, as a carousel</h1>
         <p>Pick a whole batch of photos and videos. I sort them by when they were taken and lay them out as up to 20 collage slides for Instagram. Then you change the look and the layout.</p>
-        <label id="dPickBtn" class="primary btn-label">Pick photos and videos<input id="dPick" type="file" accept="image/*,video/*" multiple hidden></label>
+        <label id="dPickBtn" class="primary btn-label">Pick photos and videos<input id="dPick" type="file" accept="image/*,video/*" multiple class="sr"></label>
+        <button id="dBack" class="ghost" type="button" hidden>Bring back my last carousel</button>
         <div id="dLoad" class="progress" hidden><div class="bar"><div id="dLoadBar"></div></div></div>
         <p id="dEmptyMsg" class="msg" aria-live="polite"></p>
+        <button class="link small dstop" type="button" hidden>Cancel</button>
         <p class="muted small"><span class="desk">Or drop them anywhere here. </span>They stay on this device, and your carousel is kept here until you start over.</p>
       </div>
       <div id="dumpStage" hidden>
@@ -114,28 +116,29 @@
           <button id="dPlay" class="ghost sm" hidden>Play</button>
         </div>
         <p id="dHint" class="muted small hint"><span class="desk">Click a photo or video to swap it, move it, make it big or change what's in frame. Drag one onto a slide below to move it there.</span><span class="hand">Tap a photo to move, swap or crop it.</span></p>
-        <div id="tool" class="tool" hidden>
-          <span id="tName" class="t-name"></span>
-          <button id="tSwap" class="ghost sm" aria-pressed="false">Swap</button>
-          <button id="tHero" class="ghost sm">Make it big</button>
-          <button id="tLeft" class="ghost sm" aria-label="Move to the previous slide">&#8592; Move</button>
-          <button id="tRight" class="ghost sm" aria-label="Move to the next slide">Move &#8594;</button>
-          <button id="tPin" class="ghost sm">Keep here</button>
-          <label class="zoom">Zoom <input id="tZoom" type="range" min="1" max="2.5" step="0.05" value="1"></label>
-          <button id="tReset" class="ghost sm">Reset<span class="desk"> crop</span></button>
-          <button id="tRemove" class="ghost sm danger">Remove</button>
-          <button id="tDone" class="link small">Done</button>
-          <p class="muted small t-tip"><span class="desk">Drag it to change what's in frame.</span><span class="hand">Drag it to reframe. Pinch to zoom.</span></p>
-        </div>
         <div class="sstrip-wrap">
           <div id="sStrip" class="sstrip" aria-label="Slides"></div>
-          <label class="add sadd">+ Add more<input id="dPickMore" type="file" accept="image/*,video/*" multiple hidden></label>
+          <label class="add sadd">+ Add more<input id="dPickMore" type="file" accept="image/*,video/*" multiple class="sr"></label>
         </div>
-        <p id="dumpMsg" class="msg" aria-live="polite"></p>
+        <div class="msg-row"><p id="dumpMsg" class="msg" aria-live="polite"></p><button class="link small dstop" type="button" hidden>Cancel</button></div>
       </div>
     </div>
 
     <aside class="dump-side">
+      <div id="tool" class="tool" role="group" aria-labelledby="tName" hidden>
+        <span id="tName" class="t-name"></span>
+        <button id="tDone" class="link small">Done</button>
+        <button id="tSwap" class="ghost sm" aria-pressed="false">Swap</button>
+        <button id="tHero" class="ghost sm">Make it big</button>
+        <button id="tLeft" class="ghost sm" aria-label="Move to the previous slide">&#8592; Move</button>
+        <button id="tRight" class="ghost sm" aria-label="Move to the next slide">Move &#8594;</button>
+        <button id="tPin" class="ghost sm">Keep here</button>
+        <button id="tReset" class="ghost sm">Reset<span class="desk"> crop</span></button>
+        <button id="tRemove" class="ghost sm danger">Remove</button>
+        <label class="zoom">Zoom <input id="tZoom" type="range" min="1" max="2.5" step="0.05" value="1"></label>
+        <p class="muted small t-tip"><span class="desk">Drag it to change what's in frame.</span><span class="hand">Drag it to reframe. Pinch to zoom.</span></p>
+        <p class="small t-swap"><span class="desk">Click the photo to trade places with. It can be on another slide.</span><span class="hand">Tap the photo to trade places with. It can be on another slide.</span></p>
+      </div>
       <div class="side-head"><h2>Carousel</h2><span id="dCount" class="muted small"></span></div>
       <div id="dPanels" class="seg panel-tabs" role="tablist" aria-label="Carousel settings">
         <button role="tab" type="button" data-panel="look" aria-selected="true">Look</button>
@@ -196,8 +199,8 @@
         </div>
       </div>
       <div class="side-actions">
-        <button id="dShare" class="primary" hidden disabled>Save to Photos</button>
         <button id="dExport" class="primary" disabled>Download slides</button>
+        <button id="dShare" class="ghost" hidden disabled>Share</button>
       </div>
     </aside>
   </section>
@@ -206,12 +209,12 @@
     <div class="learn-wrap">
       <div class="learn-intro">
         <h1>Create a Look</h1>
-        <p>Drop a few photos before and after your VSCO edit. Four pairs with different light work well. Cropped or straightened edits are fine. I pair them up by name or by what's in them, then learn the colors, corner shading and grain.</p>
+        <p><span class="desk">Drop</span><span class="hand">Pick</span> a few photos from before and after your VSCO edit. Four pairs with different light work well. Cropped or straightened edits are fine. I pair them up by name or by what's in them, then learn the colors, corner shading and grain.</p>
       </div>
 
-      <div id="pairDrop" class="drop" tabindex="0">
-        <p class="big">Drop originals and edits together</p>
-        <p><label class="link">or pick files<input id="pickPairs" type="file" accept="image/*" multiple hidden></label></p>
+      <div id="pairDrop" class="drop">
+        <p class="big"><span class="desk">Drop</span><span class="hand">Pick your</span> originals and edits together</p>
+        <p><label class="primary btn-label">Pick photos<input id="pickPairs" type="file" accept="image/*" multiple class="sr"></label></p>
       </div>
 
       <div id="pairs" class="pairs"></div>

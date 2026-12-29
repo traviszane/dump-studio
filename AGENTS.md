@@ -37,6 +37,20 @@ push at every stopping point.
   exists only in the browser version (photos, videos, sound, autosave); the Mac app's Dump
   Builder tab links to it on purpose, so don't build a second one.
 
+## In progress: branch `fix/seamless-ux` (2026-12-28)
+
+Not merged and not live yet. Done: faster, smooth video slides; phone layout that fits one screen;
+Cancel, Undo and "Bring back my last carousel"; adding photos keeps hand-changed slides; HEIC dates and
+time zones; tab addresses. Left to do before merging:
+
+- Retest in the browser: Edit Photos and Create a Look on a computer, phones on their side, tablets,
+  Android saving, reopening a kept carousel, a closed or refused share sheet, Chrome.
+- Check memory with 100+ photos on an iPhone (two 640 px canvases per photo), and fall back to the kept
+  copy in IndexedDB if iOS clears a picked file.
+- Add a test that `renderRGBA` in `core.js` equals `lookup()` plus the vignette and grain math.
+- Update `docs/how-to-use.md` and "Key algorithms" below. Video slides step by seeking each frame
+  (`firstFrame`, `seekTo`), because playing and pausing overshoots by up to three frames in Safari.
+
 ## How to run
 
 Needs Python 3.11+, Node 20+, ffmpeg (`brew install ffmpeg`) and `make`.
