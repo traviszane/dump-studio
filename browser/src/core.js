@@ -546,27 +546,55 @@ function grainField(w, h, g, seed = 0) {
 
 const clampStrength = (s) => Math.min(Math.max(+s || 0, 0), LOOK.maxStrength);
 
+// Grain is slow to make and the same for every picture of one size, so the last few sizes are kept:
+// the frames of a video and a moving strength slider reuse them. Full-size photos aren't kept.
+const GRAIN_KEEP = 6e6, GRAIN_BIG = 3e6; // pixels
+const grains = new Map();
+function grainFor(w, h, g, seed) {
+  if (w * h > GRAIN_BIG) return grainField(w, h, g, seed);
+  const key = `${w}x${h}|${g.size}|${seed}`;
+  let f = grains.get(key);
+  if (f) { grains.delete(key); grains.set(key, f); return f; } // most recently used goes last
+  f = grainField(w, h, g, seed); grains.set(key, f);
+  let kept = 0; for (const v of grains.values()) kept += v.length;
+  for (const [k, v] of grains) { if (kept <= GRAIN_KEEP || k === key) break; grains.delete(k); kept -= v.length; }
+  return f;
+}
+
 /**
  * Apply a look in place to 8-bit RGBA pixels (canvas ImageData.data): LUT → vignette →
- * grain, all scaled by strength. Grain is skipped when strength is 0.
+ * grain, all scaled by strength. Grain is skipped when strength is 0. The lookup is the same
+ * trilinear one as lookup(), written out with a table for the 256 input levels because this runs on
+ * every frame of a video.
  */
 function renderRGBA(px, w, h, look, strength = 1, seed = 0) {
   const s = clampStrength(strength);
   if (s === 0) return px;
-  const lut = blendLut(look.lut, s), n = lutSize(lut), o = [0, 0, 0];
-  const v = look.vignette && Math.abs(look.vignette.strength * s) >= 1e-4 ? { strength: look.vignette.strength * s, radius: look.vignette.radius } : null;
-  const g = look.grain && look.grain.strength * s >= 1e-4 ? { strength: look.grain.strength * s, size: look.grain.size } : null;
-  const noise = g ? grainField(w, h, g, seed) : null;
-  const cy = (h - 1) / 2, cx = (w - 1) / 2, hd = Math.hypot(cy, cx);
-  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
-    const q = i * 4;
-    lookup(lut, n, px[q] / 255, px[q + 1] / 255, px[q + 2] / 255, o);
-    if (v) { const f = vignetteFactorAt(Math.hypot(y - cy, x - cx) / hd, v); o[0] *= f; o[1] *= f; o[2] *= f; }
-    if (g) {
-      const yv = o[0] * 0.2126 + o[1] * 0.7152 + o[2] * 0.0722, d = noise[i] * g.strength * midtone(yv);
-      o[0] += d; o[1] += d; o[2] += d;
+  const lut = blendLut(look.lut, s), n = lutSize(lut), s1 = n * 3, s0 = n * n * 3;
+  const at = new Int32Array(256), fr = new Float64Array(256);
+  for (let v = 0; v < 256; v++) { const x = (v / 255) * (n - 1); at[v] = Math.min(x | 0, n - 2); fr[v] = x - at[v]; }
+  const vs = look.vignette ? look.vignette.strength * s : 0, hasV = Math.abs(vs) >= 1e-4;
+  const vr = hasV ? look.vignette.radius : 0, vk = 1 / Math.max(1 - vr, 1e-3);
+  const gs = look.grain ? look.grain.strength * s : 0, noise = gs >= 1e-4 ? grainFor(w, h, look.grain, seed) : null;
+  const cy = (h - 1) / 2, cx = (w - 1) / 2, hd = Math.sqrt(cy * cy + cx * cx) || 1;
+  const up = px instanceof Uint8ClampedArray ? 0 : 0.5; // a clamped array rounds by itself
+  for (let y = 0, i = 0, q = 0; y < h; y++) {
+    const dy2 = (y - cy) * (y - cy);
+    for (let x = 0; x < w; x++, i++, q += 4) {
+      const R = px[q], G = px[q + 1], B = px[q + 2], fx = fr[R], fy = fr[G], fz = fr[B];
+      const p = at[R] * s0 + at[G] * s1 + at[B] * 3, p1 = p + s1, p2 = p + s0, p3 = p2 + s1;
+      const w11 = fx * fy, w10 = fx - w11, w01 = fy - w11, w00 = 1 - fx - w01; // across red and green
+      const e = 1 - fz;
+      let r = (lut[p] * e + lut[p + 3] * fz) * w00 + (lut[p1] * e + lut[p1 + 3] * fz) * w01 + (lut[p2] * e + lut[p2 + 3] * fz) * w10 + (lut[p3] * e + lut[p3 + 3] * fz) * w11;
+      let g = (lut[p + 1] * e + lut[p + 4] * fz) * w00 + (lut[p1 + 1] * e + lut[p1 + 4] * fz) * w01 + (lut[p2 + 1] * e + lut[p2 + 4] * fz) * w10 + (lut[p3 + 1] * e + lut[p3 + 4] * fz) * w11;
+      let b = (lut[p + 2] * e + lut[p + 5] * fz) * w00 + (lut[p1 + 2] * e + lut[p1 + 5] * fz) * w01 + (lut[p2 + 2] * e + lut[p2 + 5] * fz) * w10 + (lut[p3 + 2] * e + lut[p3 + 5] * fz) * w11;
+      if (hasV) {
+        const d = (Math.sqrt(dy2 + (x - cx) * (x - cx)) / hd - vr) * vk;
+        if (d > 0) { const f = 1 - vs * (d < 1 ? d * d : 1); r *= f; g *= f; b *= f; }
+      }
+      if (noise !== null) { const d = noise[i] * gs * midtone(r * 0.2126 + g * 0.7152 + b * 0.0722); r += d; g += d; b += d; }
+      px[q] = clamp01(r) * 255 + up; px[q + 1] = clamp01(g) * 255 + up; px[q + 2] = clamp01(b) * 255 + up;
     }
-    px[q] = clamp01(o[0]) * 255 + 0.5; px[q + 1] = clamp01(o[1]) * 255 + 0.5; px[q + 2] = clamp01(o[2]) * 255 + 0.5;
   }
   return px;
 }

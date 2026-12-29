@@ -6,6 +6,7 @@ const results = [];
 function test(name, fn) { try { fn(); results.push({ name, ok: true }); } catch (e) { results.push({ name, ok: false, err: String(e && e.stack || e) }); } }
 
 const sum = (a) => a.reduce((x, y) => x + y, 0);
+const ascii = (s) => [...s].map((c) => c.charCodeAt(0));
 
 test("67 items over 20 slides: sizes differ by at most 1", () => {
   const s = D.splitSizes(67, 20);
@@ -78,6 +79,33 @@ test("locked slides and pinned items survive a reshuffle", () => {
   }
 });
 
+test("adding photos keeps locked and hand-changed slides while the rest fits", () => {
+  const slide = (k, n, more) => ({ ids: Array.from({ length: n }, (_, i) => `s${k}_${i}`), ...more });
+  const some = [slide(0, 3), slide(1, 2, { edited: true }), slide(2, 3, { locked: true }), slide(3, 3)];
+  let r = D.slidesToKeep(some, 11 + 5);
+  assert.deepStrictEqual(r.keep.map((s) => s.index), [1, 2]); assert.strictEqual(r.room, 18 * 9);
+  // 20 hand-changed slides: the smallest one gives way, never the locked one
+  const full = Array.from({ length: 20 }, (_, k) => slide(k, k === 7 ? 1 : 3, k === 7 ? { locked: true } : k === 4 ? { ids: ["a", "b"], edited: true } : { edited: true }));
+  r = D.slidesToKeep(full, full.reduce((a, s) => a + s.ids.length, 0) + 4);
+  assert.strictEqual(r.keep.length, 19); assert.ok(r.keep.some((s) => s.index === 7)); assert.ok(!r.keep.some((s) => s.index === 4));
+  // every slide locked: no room at all
+  assert.strictEqual(D.slidesToKeep(full.map((s) => ({ ...s, locked: true })), 90).room, 0);
+});
+
+test("no slide is ever asked to hold more than 9, and there are never more than 20", () => {
+  for (let kept = 0; kept <= 19; kept++) for (const per of [1, 3, 9]) for (const add of [1, 5, 40, 120]) for (const want of [0, 1, 12, 20]) {
+    const old = Array.from({ length: kept }, (_, k) => ({ ids: Array.from({ length: per }, (_, i) => `k${k}_${i}`), edited: true }));
+    const n = kept * per + add; if (n > 180) continue;
+    const { keep, room } = D.slidesToKeep(old, n), held = keep.reduce((a, s) => a + s.ids.length, 0);
+    assert.ok(n - held <= room, `kept ${kept}x${per} + ${add}`);
+    const S = D.slideTotal(n, keep, want), ids = [...old.flatMap((s) => s.ids), ...Array.from({ length: add }, (_, i) => "new" + i)];
+    const plan = D.planSlides(ids.map((id, i) => ({ id, time: i * 6e5, name: id, a: null })), S, { lockedSlides: keep });
+    assert.ok(plan.length <= 20, `${plan.length} slides`); assert.strictEqual(new Set(plan.flat()).size, n);
+    assert.ok(Math.max(...plan.map((s) => s.length)) <= 9, `kept ${kept}x${per} + ${add}, want ${want}: ${plan.map((s) => s.length)}`);
+    for (const s of keep) assert.ok(plan.some((p) => p.join() === s.ids.join()), "a kept slide changed");
+  }
+});
+
 test("color flow keeps moments whole and returns every item", () => {
   const items = momentItems([3, 3, 3, 3]).map((it, i) => ({ ...it, a: { meanLab: [[80, 0, 0], [20, 0, 0], [60, 40, 40], [30, -30, 0]][Math.floor(i / 3)], dhash: null } }));
   const out = D.orderItems(items, "color");
@@ -139,19 +167,55 @@ test("mosaic gives the hero the biggest cell", () => {
   }
 });
 
-test("EXIF capture date is read from a JPEG", () => {
-  // minimal little-endian TIFF: IFD0 with ExifIFD pointer -> DateTimeOriginal
-  const date = "2026:07:04 18:30:05\0";
+/** Minimal little-endian TIFF: IFD0 with ExifIFD pointer -> DateTimeOriginal, and the UTC offset if given. */
+function tiff(date, zone) {
   const b = []; const w16 = (v) => b.push(v & 255, v >> 8); const w32 = (v) => b.push(v & 255, (v >> 8) & 255, (v >> 16) & 255, v >>> 24);
+  const n = zone ? 2 : 1, data = 26 + 2 + 12 * n + 4;
   b.push(0x49, 0x49); w16(42); w32(8);
   w16(1); w16(0x8769); w16(4); w32(1); w32(26); w32(0);
-  w16(1); w16(0x9003); w16(2); w32(date.length); w32(44); w32(0);
-  for (const ch of date) b.push(ch.charCodeAt(0));
+  w16(n); w16(0x9003); w16(2); w32(20); w32(data);
+  if (zone) { w16(0x9011); w16(2); w32(7); w32(data + 20); }
+  w32(0);
+  for (const ch of date + "\0" + (zone ? zone + "\0" : "")) b.push(ch.charCodeAt(0));
+  return b;
+}
+
+test("a photo from another time zone sorts by the real moment and keeps its own date", () => {
+  const t = D.exifTime(new Uint8Array([...ascii("junk"), 0, ...ascii("Exif"), 0, 0, ...tiff("2026:12:20 08:15:00", "+09:00")]).buffer);
+  assert.strictEqual(t.time, Date.UTC(2026, 11, 19, 23, 15)); // the same moment a video's UTC clock would say
+  assert.strictEqual(new Date(t.wall).getUTCDate(), 20); // the day it was where you were
+  assert.strictEqual(D.exifTime(new Uint8Array([...ascii("Exif"), 0, 0, ...tiff("2026:07:04 18:30:05", "-05:30")]).buffer).time, Date.UTC(2026, 6, 5, 0, 0, 5));
+  assert.strictEqual(D.exifTime(new Uint8Array([...ascii("eXIf"), ...tiff("2026:07:04 18:30:05")]).buffer).wall, Date.UTC(2026, 6, 4, 18, 30, 5)); // a PNG screenshot
+});
+
+test("EXIF is found in a HEIC file, wherever its index says", () => {
+  const u16 = (v) => [v >> 8, v & 255], u32 = (v) => [v >>> 24, (v >> 16) & 255, (v >> 8) & 255, v & 255];
+  const box = (type, ...parts) => { const p = parts.flat(); return [...u32(p.length + 8), ...ascii(type), ...p]; };
+  const infe = (id, kind) => box("infe", [2, 0, 0, 0], u16(id), u16(0), ascii(kind), [0]);
+  const exif = [...u32(6), ...ascii("Exif"), 0, 0, ...tiff("2026:12:19 15:04:05", "+00:00")];
+  for (const ver of [0, 1, 2]) {
+    const make = (at) => {
+      const id = (v) => (ver < 2 ? u16(v) : u32(v)), spot = (n, a, len) => [...id(n), ...(ver ? u16(0) : []), ...u16(0), ...u16(1), ...u32(a), ...u32(len)];
+      return [...box("ftyp", ascii("heic"), u32(0), ascii("mif1heic")), ...box("meta", [0, 0, 0, 0], box("hdlr", [0, 0, 0, 0]),
+        box("iinf", [0, 0, 0, 0], u16(2), infe(1, "hvc1"), infe(49, "Exif")), box("iloc", [ver, 0, 0, 0], [0x44, 0x00], id(2), spot(1, 9000, 10), spot(49, at, exif.length)))];
+    };
+    const head = make(0).length, file = [...make(head + 5000), ...new Array(5000).fill(7), ...exif, ...new Array(300).fill(9)];
+    const spot = D.heicExifSpot(new Uint8Array(file).buffer);
+    assert.deepStrictEqual(spot, { at: head + 5000, len: exif.length }, "version " + ver);
+    const part = new Uint8Array(file.slice(spot.at, spot.at + spot.len)).buffer;
+    assert.strictEqual(D.exifTime(part, 4 + new DataView(part).getUint32(0)).time, Date.UTC(2026, 11, 19, 15, 4, 5));
+    assert.strictEqual(D.heicExifSpot(new Uint8Array(file.slice(0, head - 6)).buffer), null); // cut short
+  }
+  assert.strictEqual(D.heicExifSpot(new Uint8Array(40).buffer), null);
+});
+
+test("EXIF capture date is read from a JPEG", () => {
+  const b = tiff("2026:07:04 18:30:05");
   const app1 = [0x45, 0x78, 0x69, 0x66, 0, 0, ...b];
   const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, (app1.length + 2) >> 8, (app1.length + 2) & 255, ...app1, 0xff, 0xd9]);
-  const t = D.exifDate(jpg.buffer);
-  assert.strictEqual(t, new Date(2026, 6, 4, 18, 30, 5).getTime());
-  assert.strictEqual(D.exifDate(new Uint8Array([1, 2, 3]).buffer), null);
+  const t = D.exifTime(jpg.buffer);
+  assert.strictEqual(t.time, new Date(2026, 6, 4, 18, 30, 5).getTime()); // no offset written: this computer's time zone
+  assert.strictEqual(D.exifTime(new Uint8Array([1, 2, 3]).buffer), null);
 });
 
 test("analysis finds a bright subject and fills every field", () => {

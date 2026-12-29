@@ -38,6 +38,11 @@ When touching `looks/`:
   hard reload each time: simple servers let the browser cache the old page.
 - To test phone sharing on a computer, stub `navigator.canShare` and make `navigator.share`
   reject once with `NotAllowedError`.
+- Check changes in Safari's engine as well as Chrome: seeking, HEIC, IndexedDB files and canvas
+  limits all behave differently there, and iPhones only have that engine.
+- Look at 390×664, 375×548 (iPhone SE), 844×340 (sideways), 820×1080 and 1440×820. Class names are
+  global across `app.js` and `carousel.js`: search `style.css` before you add one.
+- Touch `renderRGBA`? `node browser/tests/render.test.js` compares it with the plain math.
 
 ## Video
 
